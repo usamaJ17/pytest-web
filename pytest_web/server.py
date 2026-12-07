@@ -10,13 +10,13 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -30,13 +30,24 @@ STATIC_DIR = Path(__file__).parent / "static"
 
 # ── Shared state (single-process, single-run-at-a-time) ──────────
 ws_clients: set[WebSocket] = set()
-current_run: Optional[dict] = None  # {run_id, totals, test_states}
-proc: Optional[asyncio.subprocess.Process] = None
-proc_lock: Optional[asyncio.Lock] = None
+# Clients that switched live logs off — they still get test events, but no log lines
+ws_log_muted: set[WebSocket] = set()
+current_run: dict | None = None  # {run_id, totals, test_states}
+proc: asyncio.subprocess.Process | None = None
+proc_lock: asyncio.Lock | None = None
+
+# Full output of the most recent run, written to disk so it can be downloaded
+# even when the browser only kept (or never rendered) part of it.
+last_log_path: str | None = None
+
+# Log lines are buffered and sent in batches instead of one WS message per line
+LOG_FLUSH_INTERVAL = 0.1  # seconds
+LOG_MAX_LINES_PER_FLUSH = 2000  # older lines in a flush are dropped (still in the file)
+LOG_READ_LIMIT = 1024 * 1024  # max bytes per output line before it is discarded
 
 # ── Allure state (independent of test runner) ─────────────────────
-allure_proc: Optional[asyncio.subprocess.Process] = None
-allure_lock: Optional[asyncio.Lock] = None
+allure_proc: asyncio.subprocess.Process | None = None
+allure_lock: asyncio.Lock | None = None
 
 # Regex to extract --alluredir path from pytest addopts
 _ALLUREDIR_RE = re.compile(r"--alluredir[= ](\S+)")
@@ -48,6 +59,7 @@ async def lifespan(app: FastAPI):
     proc_lock = asyncio.Lock()
     allure_lock = asyncio.Lock()
     yield
+    _remove_last_log()
 
 
 app = FastAPI(lifespan=lifespan)
@@ -57,14 +69,25 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 # ── Helpers ───────────────────────────────────────────────────────
 
 
-async def broadcast(msg: dict) -> None:
+async def broadcast(msg: dict, clients: set[WebSocket] | None = None) -> None:
     dead: set[WebSocket] = set()
-    for client in list(ws_clients):
+    for client in list(ws_clients if clients is None else clients):
         try:
             await client.send_json(msg)
         except Exception:
             dead.add(client)
     ws_clients.difference_update(dead)
+    ws_log_muted.difference_update(dead)
+
+
+def _remove_last_log() -> None:
+    global last_log_path
+    if last_log_path:
+        try:
+            os.unlink(last_log_path)
+        except OSError:
+            pass
+        last_log_path = None
 
 
 def _find_free_port() -> int:
@@ -202,9 +225,11 @@ async def discover(body: DiscoverRequest):
 
         try:
             with open(collect_file) as f:
-                nodeids = json.load(f)
+                collected = json.load(f)
         except (FileNotFoundError, json.JSONDecodeError):
-            nodeids = []
+            collected = []
+        nodeids = [c["nodeid"] for c in collected]
+        lines = {c["nodeid"]: c["line"] for c in collected if c.get("line")}
 
         # exit 5 = no tests collected (not an error)
         if not nodeids and p.returncode not in (0, 5):
@@ -215,7 +240,7 @@ async def discover(body: DiscoverRequest):
                 "error": error_text or f"pytest exited {p.returncode}",
             }
 
-        return {"nodeids": nodeids, "cwd": PROJECT_CWD}
+        return {"nodeids": nodeids, "lines": lines, "cwd": PROJECT_CWD}
     finally:
         try:
             os.unlink(collect_file)
@@ -247,7 +272,7 @@ def _strip_keyword_filters(args: list[str]) -> list[str]:
 
 @app.post("/run")
 async def run(body: RunRequest):
-    global current_run, proc
+    global current_run, proc, last_log_path
 
     async with proc_lock:
         if current_run is not None:
@@ -294,11 +319,20 @@ async def run(body: RunRequest):
             env=env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=LOG_READ_LIMIT,
             **_build_subprocess_kwargs(),
         )
         proc = p
+
+        _remove_last_log()
+        log_file = tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", prefix="pytest-web-", suffix=".log", delete=False
+        )
+        last_log_path = log_file.name
+
         current_run = {
             "run_id": run_id,
+            "started_at": time.time(),
             "totals": {
                 "total": len(body.nodeids),
                 "passed": 0,
@@ -315,7 +349,18 @@ async def run(body: RunRequest):
             "finished": set(),
         }
 
-        asyncio.create_task(_stream_proc(p, run_id))
+        # Announce the run here rather than from the plugin: under xdist (always
+        # on, via -n) the controller never collects, so the plugin's
+        # session_start hook doesn't fire there.
+        await broadcast(
+            {
+                "type": "session_start",
+                "run_id": run_id,
+                "total": len(body.nodeids),
+                "started_at": current_run["started_at"],
+            }
+        )
+        asyncio.create_task(_stream_proc(p, run_id, log_file))
 
         # Build a readable display command (truncate if many nodeids)
         n = len(body.nodeids)
@@ -355,14 +400,26 @@ async def cancel():
     return {"cancelled": True}
 
 
+@app.get("/log")
+async def download_log():
+    """Full stdout/stderr of the most recent run (also available mid-run)."""
+    if not last_log_path or not os.path.exists(last_log_path):
+        raise HTTPException(status_code=404, detail="No run output yet")
+    return FileResponse(
+        last_log_path,
+        media_type="text/plain; charset=utf-8",
+        filename=f"pytest-web-{time.strftime('%Y%m%d-%H%M%S')}.log",
+    )
+
+
 # ── Allure helpers ────────────────────────────────────────────────
 
 
-def _detect_allure_dir() -> Optional[str]:
+def _detect_allure_dir() -> str | None:
     """Parse pytest config files to find the --alluredir path."""
     cwd = Path(PROJECT_CWD)
 
-    def _search(text: str) -> Optional[str]:
+    def _search(text: str) -> str | None:
         m = _ALLUREDIR_RE.search(text)
         if not m:
             return None
@@ -556,9 +613,9 @@ async def internal_event(request: Request):
     totals = current_run["totals"]
 
     if event == "session_start":
-        total = body.get("total", totals["total"])
-        totals["total"] = total
-        await broadcast({"type": "session_start", "run_id": run_id, "total": total})
+        # Already announced by /run; only refine the count. The xdist
+        # controller reports 0 here, so keep the requested count in that case.
+        totals["total"] = body.get("total") or totals["total"]
 
     elif event == "test_start":
         nodeid = body["nodeid"]
@@ -587,6 +644,7 @@ async def internal_event(request: Request):
                 "outcome": outcome,
                 "duration": body.get("duration"),
                 "longrepr": body.get("longrepr"),
+                "crash": body.get("crash"),
             }
         )
 
@@ -614,43 +672,93 @@ async def ws_endpoint(websocket: WebSocket):
                 "running": 0,
             },
             "test_states": current_run["test_states"] if current_run else {},
+            "started_at": current_run["started_at"] if current_run else None,
+            "has_log": last_log_path is not None,
         }
     )
 
     try:
         while True:
-            await websocket.receive_text()
+            # Only client → server message: {"type": "subscribe", "logs": bool}
+            try:
+                msg = json.loads(await websocket.receive_text())
+            except ValueError:
+                continue
+            if isinstance(msg, dict) and msg.get("type") == "subscribe":
+                if msg.get("logs", True):
+                    ws_log_muted.discard(websocket)
+                else:
+                    ws_log_muted.add(websocket)
     except WebSocketDisconnect:
         ws_clients.discard(websocket)
+        ws_log_muted.discard(websocket)
 
 
 # ── Background streaming task ─────────────────────────────────────
 
 
-async def _stream_proc(p: asyncio.subprocess.Process, run_id: str) -> None:
+async def _stream_proc(p: asyncio.subprocess.Process, run_id: str, log_file) -> None:
     global current_run, proc
+
+    pending: list[list[str]] = []  # [[stream, line], ...] since the last flush
+    readers_done = asyncio.Event()
 
     async def _read(stream: asyncio.StreamReader, stream_name: str) -> None:
         while True:
-            line = await stream.readline()
-            if not line:
-                break
-            await broadcast(
-                {
-                    "type": "log",
-                    "run_id": run_id,
-                    "stream": stream_name,
-                    "line": line.decode(errors="replace").rstrip(),
-                }
-            )
+            try:
+                raw = await stream.readline()
+            except ValueError:
+                # Line exceeded LOG_READ_LIMIT; asyncio already discarded it
+                text = f"[pytest-web] output line longer than {LOG_READ_LIMIT} bytes omitted"
+            else:
+                if not raw:
+                    break
+                text = raw.decode(errors="replace").rstrip()
+            log_file.write(text + "\n")
+            pending.append([stream_name, text])
 
-    await asyncio.gather(
-        _read(p.stdout, "stdout"),
-        _read(p.stderr, "stderr"),
-    )
+    async def _flush() -> None:
+        log_file.flush()
+        if not pending:
+            return
+        batch = pending[:]
+        pending.clear()
+        listeners = ws_clients - ws_log_muted
+        if not listeners:
+            return
+        # Under a log flood, send only the newest lines; the rest stay in the file
+        dropped = max(0, len(batch) - LOG_MAX_LINES_PER_FLUSH)
+        await broadcast(
+            {
+                "type": "log_batch",
+                "run_id": run_id,
+                "lines": batch[dropped:],
+                "dropped": dropped,
+            },
+            listeners,
+        )
+
+    async def _flusher() -> None:
+        while not readers_done.is_set():
+            try:
+                await asyncio.wait_for(readers_done.wait(), LOG_FLUSH_INTERVAL)
+            except asyncio.TimeoutError:
+                pass
+            await _flush()
+
+    flusher = asyncio.create_task(_flusher())
+    try:
+        await asyncio.gather(
+            _read(p.stdout, "stdout"),
+            _read(p.stderr, "stderr"),
+        )
+    finally:
+        readers_done.set()
+        await flusher
+        log_file.close()
     await p.wait()
 
-    saved_totals: Optional[dict] = None
+    saved_totals: dict | None = None
     async with proc_lock:
         if current_run and current_run.get("run_id") == run_id:
             saved_totals = dict(current_run["totals"])

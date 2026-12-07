@@ -29,7 +29,7 @@ Thanks for your interest in contributing! This guide covers everything you need 
 
 ## Development setup
 
-You need Python 3.9+ and pip.
+You need Python 3.10+ and pip.
 
 ```bash
 # Install the package in editable mode with dev dependencies

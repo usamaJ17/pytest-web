@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>pytest-web</title>
+  <link rel="icon" id="favicon" href="data:,">
   <link rel="stylesheet" href="/static/styles.css?v=__PW_VERSION__">
 </head>
 <body>
@@ -28,18 +29,18 @@
           <span class="editor-picker-caret">▾</span>
         </button>
         <div class="editor-picker-menu" id="editor-menu" role="listbox" hidden>
-          <div class="editor-option" data-editor="vscode" role="option">
+          <button type="button" class="editor-option" data-editor="vscode" role="option">
             <span class="editor-icon editor-icon-vscode"></span><span>VS Code</span>
-          </div>
-          <div class="editor-option" data-editor="cursor" role="option">
+          </button>
+          <button type="button" class="editor-option" data-editor="cursor" role="option">
             <span class="editor-icon editor-icon-cursor"></span><span>Cursor</span>
-          </div>
-          <div class="editor-option" data-editor="pycharm" role="option">
+          </button>
+          <button type="button" class="editor-option" data-editor="pycharm" role="option">
             <span class="editor-icon editor-icon-pycharm"></span><span>PyCharm</span>
-          </div>
-          <div class="editor-option" data-editor="antigravity" role="option">
+          </button>
+          <button type="button" class="editor-option" data-editor="antigravity" role="option">
             <span class="editor-icon editor-icon-antigravity"></span><span>Antigravity</span>
-          </div>
+          </button>
         </div>
       </div>
       <div id="ws-status" class="ws-status" title="Disconnected" data-connected="false">●&nbsp;WS</div>
@@ -59,6 +60,14 @@
       </div>
       <button id="btn-fetch" class="btn btn-primary">Fetch Tests</button>
     </div>
+
+    <!-- Param builder + env vars, folded away by default to give the test list room -->
+    <details class="options-panel" id="options-panel">
+      <summary class="options-summary">
+        <span class="options-arrow">▸</span> Options
+        <span id="options-hint" class="options-hint"></span>
+      </summary>
+      <div class="options-body">
 
     <!-- Param builder -->
     <div class="param-builder">
@@ -105,6 +114,8 @@
         <!-- rows injected by JS; each row: [Name input] [Value input] [✕] -->
       </div>
     </div>
+      </div>
+    </details>
   </section>
 
   <!-- ── Command preview ────────────────────────────────────── -->
@@ -117,12 +128,20 @@
   <!-- ── Toolbar: summary + filter ──────────────────────────── -->
   <div class="toolbar">
     <div class="summary-counters">
-      <span id="cnt-total"   class="cnt cnt-total"   data-filter="all"     data-active="true"  title="Show all tests">0 tests</span>
-      <span id="cnt-passed"  class="cnt cnt-passed"  data-filter="passed"  data-active="false" title="Show only passed">0 passed</span>
-      <span id="cnt-failed"  class="cnt cnt-failed"  data-filter="failed"  data-active="false" data-nonzero="false" title="Show only failed">0 failed</span>
-      <span id="cnt-skipped" class="cnt cnt-skipped" data-filter="skipped" data-active="false" title="Show only skipped">0 skipped</span>
+      <button type="button" id="cnt-total" class="cnt cnt-total" data-filter="all" data-active="true" aria-pressed="true" title="Show all tests">0 tests</button>
+      <button type="button" id="cnt-passed" class="cnt cnt-passed" data-filter="passed" data-active="false" aria-pressed="false" title="Show only passed">0 passed</button>
+      <button type="button" id="cnt-failed" class="cnt cnt-failed" data-filter="failed" data-active="false" aria-pressed="false" data-nonzero="false" title="Show only failed">0 failed</button>
+      <button type="button" id="cnt-skipped" class="cnt cnt-skipped" data-filter="skipped" data-active="false" aria-pressed="false" title="Show only skipped">0 skipped</button>
     </div>
     <div class="toolbar-right">
+      <select id="sort-select" class="theme-select" title="Order of files and tests" aria-label="Sort">
+        <option value="default">Sort: Default</option>
+        <option value="duration">Sort: Slowest first</option>
+      </select>
+      <div class="btn-pair">
+        <button id="btn-collapse-all" class="btn btn-ghost btn-xs" title="Collapse all files" aria-label="Collapse all files">⊟</button>
+        <button id="btn-expand-all" class="btn btn-ghost btn-xs" title="Expand all files" aria-label="Expand all files">⊞</button>
+      </div>
       <input id="filter" type="text" placeholder="filter…" class="filter-input" autocomplete="off">
       <label class="select-all-label">
         <input type="checkbox" id="select-all" checked> All
@@ -134,6 +153,7 @@
   <main id="test-list" class="test-list">
     <div class="empty-state" id="empty-state">
       <p>Enter a path or args above and click <strong>Fetch Tests</strong>.</p>
+      <p class="empty-hint">Leave it blank for everything, or try <code>tests/</code> · <code>-m smoke</code> · <code>-k login</code></p>
     </div>
   </main>
 
@@ -144,11 +164,17 @@
       <input id="workers" type="number" min="1" max="32" value="1" class="workers-input">
     </div>
     <button id="btn-run" class="btn btn-run">▶&nbsp; Run Selected</button>
+    <button id="btn-rerun-failed" class="btn btn-rerun" disabled
+            title="Run every failed test, ignoring checkboxes and filters">↻&nbsp; Re-run failed</button>
     <button id="btn-cancel" class="btn btn-cancel" disabled>■&nbsp; Cancel</button>
+    <div class="run-progress" id="run-progress" hidden>
+      <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+      <span class="progress-text" id="progress-text"></span>
+    </div>
   </div>
 
   <!-- ── Allure report bar ─────────────────────────────────── -->
-  <div class="allure-bar" id="allure-bar">
+  <div class="allure-bar" id="allure-bar" hidden>
     <span class="allure-label">Allure</span>
     <input id="allure-dir" type="text" class="allure-dir-input"
            placeholder="results dir (auto-detected)" autocomplete="off" spellcheck="false">
@@ -160,10 +186,21 @@
 
   <!-- ── Output log (collapsible) ───────────────────────────── -->
   <div class="log-panel" id="log-panel">
-    <div class="log-header" id="log-toggle">
-      <span id="log-arrow">▸</span>
-      Output Log
-      <span id="log-line-count" class="log-count"></span>
+    <div class="log-resize" id="log-resize" title="Drag to resize" hidden></div>
+    <div class="log-header" id="log-header">
+      <button type="button" class="log-toggle" id="log-toggle" aria-expanded="false" aria-controls="log-output">
+        <span id="log-arrow">▸</span>
+        Output Log
+        <span id="log-line-count" class="log-count"></span>
+      </button>
+      <div class="log-controls" id="log-controls">
+        <label class="log-live" title="Stream output while tests run. Turn off for very noisy suites — the full log stays downloadable.">
+          <input type="checkbox" id="log-live" checked> Live
+        </label>
+        <button id="btn-log-clear" class="btn btn-ghost btn-xs" title="Clear the panel">Clear</button>
+        <a id="btn-log-download" class="btn btn-ghost btn-xs" href="/log" download hidden
+           title="Download the full output of the last run">⤓ Download</a>
+      </div>
     </div>
     <pre id="log-output" class="log-output" hidden></pre>
   </div>

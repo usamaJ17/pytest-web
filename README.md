@@ -56,7 +56,9 @@ Every `@pytest.mark.parametrize` variant is auto-expanded as a separate, individ
 
 - **Workers** — number of parallel workers (`-n`). Overrides any `-n` in `pytest.ini addopts`.
 - **▶ Run Selected** — runs only checked tests that are currently visible
+- **↻ Re-run failed** — runs every failed test in one click, ignoring checkboxes and filters
 - **■ Cancel** — terminates the pytest process and all xdist workers cleanly
+- A **progress bar** with done/total and elapsed time sits next to the buttons, and survives a page reload mid-run
 
 ### Param builder
 
@@ -70,9 +72,18 @@ Inject environment variables for the test run. Type `NAME=value` in the Name fie
 
 While tests run, each row shows a pulsing dot (running) that turns green/red/yellow on completion. The counters update in real time and **accumulate across runs** — so if you run a subset, the results from tests not in that run are preserved in the counters.
 
+Each file header shows its own **✓ passed / ✗ failed / – skipped** counts (files with failures are highlighted). Use **⊟ / ⊞** to collapse or expand every file, and **Sort: Slowest first** to rank files and tests by duration.
+
+Expanding a failed test shows its traceback with a **↗ file:line** link that opens the failing line in your editor. Hovering a test row shows an editor icon that opens the test's definition.
+
 ### Output log
 
-Pytest's stdout/stderr streams in a collapsible panel at the bottom. Opens automatically if stderr has output (e.g. failures). Shows all xdist worker output.
+Pytest's stdout/stderr streams in a collapsible panel at the bottom. Opens automatically if stderr has output (e.g. failures).
+
+- **Live** — untick to stop streaming output to the browser entirely (the server stops sending it). Useful for very noisy suites; saved to `localStorage`.
+- Output is batched and only the **last 5,000 lines** are kept on screen, so huge logs don't slow the page down. Auto-scroll pauses while you scroll up to read.
+- **⤓ Download** — the full, untruncated output of the last run (works even with Live off, and mid-run).
+- **Clear** — empties the panel.
 
 ### Command preview
 
@@ -131,7 +142,7 @@ Your `pytest.ini`, `conftest.py`, fixtures, and plugins are all used normally �
 
 ## Compatibility
 
-- Python 3.9 – 3.13
+- Python 3.10 – 3.14
 - pytest 7+
 - pytest-xdist 3+ (installed automatically as a dependency)
 - Works with any pytest plugin (playwright, django, anyio, etc.)

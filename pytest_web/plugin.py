@@ -65,6 +65,46 @@ def _is_xdist_worker() -> bool:
     return _session is not None and hasattr(_session.config, "workerinput")
 
 
+def _item_line(item) -> int | None:
+    """1-based line of the test definition, or None if pytest doesn't know it."""
+    try:
+        lineno = item.location[1]
+    except Exception:
+        return None
+    return lineno + 1 if isinstance(lineno, int) else None
+
+
+def _rootdir() -> str:
+    if _session is not None:
+        return str(_session.config.rootpath)
+    return os.getcwd()
+
+
+def _crash_location(report) -> dict | None:
+    """Where a failure happened, for "jump to line" in the UI.
+
+    Prefers the deepest traceback frame inside the test's own file (the line
+    the user wrote), falling back to the raise site. Paths are absolute.
+    """
+    longrepr = report.longrepr
+    root = _rootdir()
+
+    def _abs(path: str) -> str:
+        return os.path.normpath(os.path.join(root, path))
+
+    test_file = _abs(report.location[0]) if report.location else None
+    reprtraceback = getattr(longrepr, "reprtraceback", None)
+    for entry in reversed(getattr(reprtraceback, "reprentries", None) or []):
+        loc = getattr(entry, "reprfileloc", None)
+        if loc is not None and test_file and _abs(loc.path) == test_file:
+            return {"path": test_file, "line": loc.lineno}
+
+    crash = getattr(longrepr, "reprcrash", None)
+    if crash is not None:
+        return {"path": _abs(crash.path), "line": crash.lineno}
+    return None
+
+
 # ── Collection hooks ──────────────────────────────────────────────
 
 
@@ -91,7 +131,7 @@ def pytest_collection_finish() -> None:
 
     if COLLECT_FILE:
         with open(COLLECT_FILE, "w") as f:
-            json.dump([item.nodeid for item in items], f)
+            json.dump([{"nodeid": item.nodeid, "line": _item_line(item)} for item in items], f)
 
     # Synchronous POST — guarantees session_start arrives at the server
     # before any test_start (which is enqueued asynchronously below).
@@ -124,6 +164,7 @@ def pytest_runtest_logreport(report) -> None:
                 "outcome": report.outcome,
                 "duration": round(report.duration, 4),
                 "longrepr": str(report.longrepr) if report.failed else None,
+                "crash": _crash_location(report) if report.failed else None,
             }
         )
     elif report.when == "setup":
@@ -146,6 +187,7 @@ def pytest_runtest_logreport(report) -> None:
                     "outcome": "failed",
                     "duration": round(report.duration, 4),
                     "longrepr": str(report.longrepr),
+                    "crash": _crash_location(report),
                 }
             )
 
