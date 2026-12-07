@@ -8,7 +8,7 @@
 A lightweight local web UI for discovering, selecting, and running pytest suites — with real-time pass/fail status, filtering, env-var injection, and on-demand Allure reports.
 
 <div align="center">
-  <video src="https://github.com/user-attachments/assets/31937871-3192-46ca-9ef8-f576ff54f0f2" autoplay loop muted playsinline width="100%"></video>
+  <video src="https://github.com/user-attachments/assets/a212df64-d2cd-46c3-8dc1-176d58691a61" autoplay loop muted playsinline width="100%"></video>
 </div>
 
 ## Install
@@ -28,6 +28,16 @@ pytest-web
 
 Opens `http://127.0.0.1:8000` in your browser automatically.
 
+### Try it on the demo project
+
+Don't have a suite handy? The repo includes a small fake-shop suite (~40 tests, with a few planted
+failures, skips and a noisy test) in [`examples/demo`](examples/demo):
+
+```bash
+git clone https://github.com/usamaJ17/pytest-web.git
+pytest-web --cwd pytest-web/examples/demo
+```
+
 ## CLI flags
 
 | Flag | Default | Description |
@@ -36,6 +46,7 @@ Opens `http://127.0.0.1:8000` in your browser automatically.
 | `--host` | `127.0.0.1` | Bind host |
 | `--cwd` | current dir | Project root (where `pytest.ini` lives) |
 | `--no-browser` | — | Skip auto-opening the browser |
+| `--version` | — | Print the installed version and exit |
 
 ## Features
 
@@ -43,7 +54,7 @@ Opens `http://127.0.0.1:8000` in your browser automatically.
 
 Click **Fetch Tests** (or press Enter in the path/args box) to collect all tests via `pytest --collect-only`. Tests are grouped by file. You can:
 
-- Check/uncheck individual tests or entire files
+- Check/uncheck individual tests, or a whole file with the checkbox in its header
 - Use **Select All** to toggle only what's currently visible
 - Type in the **filter box** to search by test name
 - Click any counter (**passed / failed / skipped**) to filter to that status — click again to clear
@@ -62,11 +73,11 @@ Every `@pytest.mark.parametrize` variant is auto-expanded as a separate, individ
 
 ### Param builder
 
-Use the dropdown to add common pytest flags (`-k`, `-m`, `--tb`, `-x`, `--maxfail`, etc.) to the args bar without typing. Project-specific options from your `conftest.py` or installed plugins (e.g. `--browser`, `--headed`) are auto-detected and added to the dropdown.
+Under **▸ Options** (folded by default to give the test list room), use the dropdown to add common pytest flags (`-k`, `-m`, `--tb`, `-x`, `--maxfail`, etc.) to the args bar without typing. Type to filter it — e.g. `hea` narrows the list to `--headed` — then use ↑/↓ and Enter. Project-specific options from your `conftest.py` or installed plugins (e.g. `--browser`, `--headed`) are auto-detected and added to the dropdown.
 
 ### Env vars
 
-Inject environment variables for the test run. Type `NAME=value` in the Name field and it auto-splits on blur. Variables are saved to `localStorage` and restored on reload.
+Also under **▸ Options** — the folded row shows how many are set. Inject environment variables for the test run. Type `NAME=value` in the Name field and it auto-splits on blur. Variables are saved to `localStorage` and restored on reload.
 
 ### Live status
 
@@ -87,7 +98,7 @@ Pytest's stdout/stderr streams in a collapsible panel at the bottom. Opens autom
 
 ### Command preview
 
-The `$ pytest ...` command preview updates as you change selections, args, or workers. Click **⎘** to copy it.
+The `$ pytest ...` command preview updates as you change selections, args, or workers. Click **⎘** to copy it — a toast confirms the copy.
 
 ### Keyboard shortcuts
 
@@ -118,14 +129,16 @@ Your project should have `--alluredir` in `pytest.ini` (or `pyproject.toml`):
 addopts = --alluredir=test/allure-results --clean-alluredir
 ```
 
-pytest-web auto-detects this path. You can also enter or override it manually in the **Allure** bar at the bottom of the page.
+pytest-web auto-detects this path. If it isn't in your config (e.g. you set it from `conftest.py`), an `allure-results` folder in the project root is picked up instead. You can also enter or override it manually in the **Allure** bar at the bottom of the page.
 
 ### Usage
 
 1. Run your tests (they populate the results directory)
 2. Click **Open Report** in the Allure bar
-3. The report is generated and served — your browser opens automatically
-4. The URL is shown as a link in case the browser doesn't open
+3. The report is generated and served on a local port
+4. A link to it appears in the Allure bar — click it to open the report
+
+The Allure bar only appears when the `allure` command is installed.
 
 Click **Stop** to shut down the Allure server.
 
@@ -141,10 +154,10 @@ The report is written to `allure-report/` next to your results directory (e.g. i
 
 ## How it works
 
-1. **Discover** — `pytest --collect-only -p pytest_web.plugin` writes collected node IDs to a temp file and returns them to the UI.
+1. **Discover** — `pytest --collect-only -p pytest_web.plugin` writes the collected node IDs (and each test's line number) to a temp file and returns them to the UI.
 2. **Run** — `pytest <selected-ids> -n <workers> -p pytest_web.plugin` is launched as a subprocess. The plugin fires HTTP webhooks back to the FastAPI server at each test start/end.
-3. **Stream** — the server broadcasts those events over WebSocket to all connected browser tabs. The UI updates each row's status dot and counters in real time.
-4. **Allure** — `allure generate` builds the HTML report (with history), then `allure open` serves it on a separate port.
+3. **Stream** — the server broadcasts those events over WebSocket to all connected browser tabs. The UI updates each row's status dot and counters in real time. pytest's own output is batched every 100 ms, sent to tabs with **Live** on, and written to a file you can download.
+4. **Allure** — `allure generate` builds the HTML report (with history), then Python's built-in `http.server` serves it on a separate port (works with Allure 2 and 3).
 
 Your `pytest.ini`, `conftest.py`, fixtures, and plugins are all used normally — pytest-web just wraps the command.
 

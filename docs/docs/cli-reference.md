@@ -57,4 +57,4 @@ Build the distributable package (for maintainers / contributors only).
 pytest-web-build
 ```
 
-This runs the full build pipeline: bumps the version from git tags, builds the wheel and sdist, and outputs them to `dist/`. You won't need this unless you're cutting a release.
+This runs the full build pipeline: `ruff check`, `ruff format --check`, builds the wheel and sdist into `dist/`, then verifies them with `twine check`. The version comes from the latest git tag (via setuptools-scm) — tag the commit (e.g. `v1.1.0`) before building a release. You won't need this unless you're cutting a release.

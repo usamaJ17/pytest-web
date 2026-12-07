@@ -58,6 +58,12 @@ pytest-web --cwd /path/to/your/project
 
 The UI opens at `http://127.0.0.1:8000` automatically.
 
+No test suite handy? Use the bundled demo project — ~40 tests with failures, skips, parametrize, custom options and a noisy test:
+
+```bash
+pytest-web --cwd examples/demo
+```
+
 For frontend changes (`pytest_web/static/`), just refresh the browser — no build step required.
 
 ## Linting and formatting
@@ -86,7 +92,7 @@ Pre-commit runs both automatically on `git commit`. CI will reject PRs that fail
 
 **PR tips:**
 - One logical change per PR.
-- If you're adding a feature, update the relevant section in `README.md`.
+- If you're adding a feature, update the relevant section in `README.md` and `docs/docs/`.
 - If you're changing CLI behaviour, update the CLI flags table in `README.md`.
 
 ## Good first issues
@@ -107,6 +113,9 @@ pytest_web/
     index.html  # Single-page UI
     app.js      # All frontend logic (vanilla JS, no build step)
     styles.css  # Styles
+    icons/      # Editor logos for "open in editor"
+examples/
+  demo/         # Demo project used for development and screen recordings
 ```
 
 The architecture in one sentence: the CLI starts a FastAPI server, a subprocess runs pytest with the plugin loaded, the plugin sends HTTP events to the server, and the server fans them out over WebSocket to the browser.

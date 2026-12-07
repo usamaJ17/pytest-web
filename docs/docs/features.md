@@ -11,7 +11,7 @@ Click **Fetch Tests** (or press `Enter` in the args bar) to collect all tests vi
 
 From there you can:
 
-- ✅ Check / uncheck individual tests or entire file groups
+- ✅ Check / uncheck individual tests, or a whole file with the checkbox in its header (filter-aware, like Select All)
 - ✅ Use **Select All** to toggle only what's currently visible (filter-aware)
 - ✅ Type in the **filter box** to search by test name
 - ✅ Click any counter — **passed / failed / skipped** — to filter to that status; click again to clear
@@ -67,6 +67,8 @@ While a run is in progress, a **progress bar** shows `done/total · elapsed time
 
 ## Param builder
 
+The param builder and env vars live under **▸ Options** below the args bar — folded by default so the test list gets more room (the open/closed state is remembered).
+
 The dropdown lets you add common pytest flags to the args bar without typing:
 
 - `-k` — keyword expression
@@ -77,6 +79,10 @@ The dropdown lets you add common pytest flags to the args bar without typing:
 - `-s` — don't capture stdout
 - `-v` — verbose output
 
+:::tip Type to search
+Click the dropdown and start typing — it filters as you type, matching both the flag and its description (`hea` → `--headed`, `fail` → `-x`, `--maxfail`, `--lf`…). Use **↑ / ↓** and **Enter** to pick; for a flag, Enter again adds it. **Esc** closes the list.
+:::
+
 **Project-specific options** from your `conftest.py` or installed plugins (e.g. `--browser`, `--headed` from playwright) are **auto-detected** and added to the dropdown — no configuration needed.
 
 ---
@@ -85,9 +91,9 @@ The dropdown lets you add common pytest flags to the args bar without typing:
 
 Inject environment variables into the test run without touching your shell or `.env` files:
 
-1. Click **+ Add Env Var**
+1. Open **▸ Options** and click **+ Add** next to Env Vars
 2. Type `NAME=value` in the Name field — it auto-splits on blur
-3. Variables are saved to `localStorage` and restored on page reload
+3. Variables are saved to `localStorage` and restored on page reload — when Options is folded, it shows how many are set (e.g. `· 2 env vars`)
 
 This is useful for switching between environments (`ENV=staging`), toggling feature flags, or injecting credentials for a specific run.
 
@@ -135,7 +141,7 @@ Built for very noisy suites:
 
 The `$ pytest ...` command at the bottom updates live as you change selections, args, or workers.
 
-- Click **⎘** to copy it to your clipboard
+- Click **⎘** to copy it to your clipboard — a small *“pytest command copied”* toast confirms it
 - Useful for reproducing a run exactly in your terminal
 
 :::note
@@ -158,7 +164,11 @@ The shortcuts are shown on the empty start screen and in the Run / Cancel button
 
 ## Themes
 
-Use the theme selector (top-right) to switch between **Light**, **Dark**, **Purple**, **Pink**, and **Forest** themes. Your preference is saved to `localStorage`.
+Use the theme selector (top-right) to switch between **Light**, **Dark**, **Purple**, **Pink**, and **Forest** themes. Until you pick one, pytest-web follows your OS light/dark setting; after that your choice is saved to `localStorage`.
+
+## Browser tab status
+
+The tab title and icon show what's happening, so you can follow a long run from another tab: `(7/10) pytest-web` with a blue ring while running, then `✗ 3 failed`, `✓ 40 done` or `■ Stopped 4/10` with a red, green or grey icon.
 
 ---
 

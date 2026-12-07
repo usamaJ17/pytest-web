@@ -42,11 +42,19 @@ That's it. No config files, no setup — pytest-web discovers your tests using y
 
 - **Fetch & select tests** — collect your whole suite, check/uncheck individual tests or entire files
 - **Run in parallel** — built-in xdist support, just set the workers count
-- **Live status** — every test row updates in real time as it runs
+- **Live status & progress** — every row updates in real time, with a progress bar and per-file pass/fail counts
+- **Re-run failed** — one click re-runs every failure
+- **Jump to the code** — open a test, or the exact failing line, in VS Code, Cursor, PyCharm or Antigravity
+- **Handles huge output** — the log panel stays fast with tens of thousands of lines; turn live output off and download the full log
 - **Filter by outcome** — click passed / failed / skipped to focus on what matters
 - **Env var injection** — pass environment variables to the test process without touching your shell
 - **Allure reports** — generate and serve Allure reports with history tracking, in one click
+- **Keyboard shortcuts** — `Ctrl/⌘+Enter` to run, `Esc` to cancel, `/` to filter
 - **Zero interference** — your `conftest.py`, fixtures, and plugins all work exactly as normal
+
+:::tip Try it without your own suite
+The repo ships a demo project with ~40 tests: `pytest-web --cwd examples/demo` from a clone of the repo.
+:::
 
 ---
 

@@ -86,6 +86,8 @@ const whyItems = [
   'Works with any pytest plugin: Playwright, Django, FastAPI, anyio…',
   'Counters accumulate across runs — history is preserved until you refresh',
   'Cancel a run mid-flight and all xdist workers are cleanly terminated',
+  'One click re-runs every failure; failures link straight to the failing line in your editor',
+  'Noisy suite? The log panel stays fast — or turn live output off and download the full log',
   'Fully open source, MIT licensed',
 ];
 
@@ -126,7 +128,7 @@ $ pytest-web
  / .___/\\__, /\\__/\\___/____/\\__/      |__/|__/\\___/_.___/
 /_/    /____/
 
-  v0.2.3   http://127.0.0.1:8000   (Ctrl+C to stop)`}
+  v1.2.0   http://127.0.0.1:8000   (Ctrl+C to stop)`}
               </pre>
             </div>
           </div>

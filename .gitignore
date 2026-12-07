@@ -33,3 +33,7 @@ htmlcov/
 
 # pyproject local overrides
 *.local.toml
+
+# Allure output from running the demo project
+examples/demo/allure-results/
+examples/demo/allure-report/

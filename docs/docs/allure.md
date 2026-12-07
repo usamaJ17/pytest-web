@@ -45,7 +45,11 @@ addopts = --alluredir=test/allure-results --clean-alluredir
 addopts = "--alluredir=test/allure-results --clean-alluredir"
 ```
 
-pytest-web **auto-detects** this path from your config file. You can also enter or override it manually in the Allure bar at the bottom of the UI.
+pytest-web **auto-detects** this path from your config file. If `--alluredir` isn't in your config (for example, you set it from `conftest.py`), it falls back to an `allure-results` folder in the project root — re-checked after every run, so it's picked up as soon as the first run creates it. You can also enter or override it manually in the Allure bar at the bottom of the UI.
+
+:::note
+The Allure bar only appears when the `allure` command is found on your `PATH` — restart pytest-web after installing it.
+:::
 
 ---
 
@@ -53,8 +57,8 @@ pytest-web **auto-detects** this path from your config file. You can also enter 
 
 1. **Run your tests** — this populates the results directory with Allure JSON files
 2. **Click "Open Report"** in the Allure bar at the bottom of the page
-3. The report is generated and served — your browser opens it automatically
-4. The URL is shown as a clickable link in case the browser doesn't open
+3. The report is generated and served on a free local port
+4. A link to the report appears in the Allure bar — click it to open the report
 
 Click **Stop** to shut down the Allure server when you're done.
 
