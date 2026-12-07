@@ -92,6 +92,8 @@ cowsay          = ">=6.1"
 [tool.ruff]
 line-length = 100
 target-version = "py39"
+# Docusaurus site — code snippets in the Markdown are hand-formatted for readers
+extend-exclude = ["docs"]
 
 [tool.ruff.lint]
 select = [
