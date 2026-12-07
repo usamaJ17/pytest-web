@@ -12,7 +12,18 @@
 
   <!-- ── Header ─────────────────────────────────────────────── -->
   <header id="header">
-    <div class="brand">⚗ pytest-web</div>
+    <div class="brand">
+      <!-- Conical lab flask: drawn as SVG so it looks the same on every OS and follows the theme colour -->
+      <svg class="brand-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
+           stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M9 3h6"/>
+        <path d="M10 3v6.2L4.7 18.1A2 2 0 0 0 6.4 21h11.2a2 2 0 0 0 1.7-2.9L14 9.2V3"/>
+        <path d="M6.6 15h10.8l1.9 3.1A2 2 0 0 1 17.6 21H6.4a2 2 0 0 1-1.7-2.9z" fill="currentColor" fill-opacity="0.25" stroke="none"/>
+        <circle cx="10.5" cy="17.6" r="0.9" fill="currentColor" stroke="none"/>
+        <circle cx="13.6" cy="18.8" r="0.7" fill="currentColor" stroke="none"/>
+      </svg>
+      <span>pytest-web</span>
+    </div>
     <div style="display:flex;align-items:center;gap:10px;">
       <select id="theme-select" class="theme-select" title="Switch theme" aria-label="Theme">
         <option value="light">☀ Light</option>
@@ -72,7 +83,15 @@
     <!-- Param builder -->
     <div class="param-builder">
       <span class="section-label">Add Param</span>
-      <select id="param-select" class="param-select">
+      <!-- Type-to-filter picker; the hidden <select> below stays the list of options -->
+      <div class="param-combo" id="param-combo">
+        <input id="param-search" type="text" class="param-search" role="combobox"
+               aria-label="Search pytest params" aria-autocomplete="list"
+               aria-expanded="false" aria-controls="param-list"
+               autocomplete="off" spellcheck="false">
+        <ul id="param-list" class="param-list" role="listbox" hidden></ul>
+      </div>
+      <select id="param-select" hidden aria-hidden="true" tabindex="-1">
         <optgroup label="Filtering">
           <option value="-k"        data-type="value" data-ph="expression  e.g. api or login">-k &nbsp; keyword filter</option>
           <option value="-m"        data-type="value" data-ph="marker  e.g. slow or smoke">-m &nbsp; marker filter</option>
@@ -207,6 +226,8 @@
     </div>
     <pre id="log-output" class="log-output" hidden></pre>
   </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
 </div><!-- #app -->
 <script src="/static/app.js?v=__PW_VERSION__"></script>
