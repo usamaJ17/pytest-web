@@ -7,7 +7,7 @@ title: Installation
 
 ## Requirements
 
-- Python **3.9 or newer**
+- Python **3.10 or newer**
 - pytest **7.0+**
 - A project that already uses pytest
 

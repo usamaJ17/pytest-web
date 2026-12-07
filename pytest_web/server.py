@@ -14,7 +14,6 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse
@@ -33,13 +32,13 @@ STATIC_DIR = Path(__file__).parent / "static"
 ws_clients: set[WebSocket] = set()
 # Clients that switched live logs off — they still get test events, but no log lines
 ws_log_muted: set[WebSocket] = set()
-current_run: Optional[dict] = None  # {run_id, totals, test_states}
-proc: Optional[asyncio.subprocess.Process] = None
-proc_lock: Optional[asyncio.Lock] = None
+current_run: dict | None = None  # {run_id, totals, test_states}
+proc: asyncio.subprocess.Process | None = None
+proc_lock: asyncio.Lock | None = None
 
 # Full output of the most recent run, written to disk so it can be downloaded
 # even when the browser only kept (or never rendered) part of it.
-last_log_path: Optional[str] = None
+last_log_path: str | None = None
 
 # Log lines are buffered and sent in batches instead of one WS message per line
 LOG_FLUSH_INTERVAL = 0.1  # seconds
@@ -47,8 +46,8 @@ LOG_MAX_LINES_PER_FLUSH = 2000  # older lines in a flush are dropped (still in t
 LOG_READ_LIMIT = 1024 * 1024  # max bytes per output line before it is discarded
 
 # ── Allure state (independent of test runner) ─────────────────────
-allure_proc: Optional[asyncio.subprocess.Process] = None
-allure_lock: Optional[asyncio.Lock] = None
+allure_proc: asyncio.subprocess.Process | None = None
+allure_lock: asyncio.Lock | None = None
 
 # Regex to extract --alluredir path from pytest addopts
 _ALLUREDIR_RE = re.compile(r"--alluredir[= ](\S+)")
@@ -70,7 +69,7 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 # ── Helpers ───────────────────────────────────────────────────────
 
 
-async def broadcast(msg: dict, clients: Optional[set[WebSocket]] = None) -> None:
+async def broadcast(msg: dict, clients: set[WebSocket] | None = None) -> None:
     dead: set[WebSocket] = set()
     for client in list(ws_clients if clients is None else clients):
         try:
@@ -416,11 +415,11 @@ async def download_log():
 # ── Allure helpers ────────────────────────────────────────────────
 
 
-def _detect_allure_dir() -> Optional[str]:
+def _detect_allure_dir() -> str | None:
     """Parse pytest config files to find the --alluredir path."""
     cwd = Path(PROJECT_CWD)
 
-    def _search(text: str) -> Optional[str]:
+    def _search(text: str) -> str | None:
         m = _ALLUREDIR_RE.search(text)
         if not m:
             return None
@@ -759,7 +758,7 @@ async def _stream_proc(p: asyncio.subprocess.Process, run_id: str, log_file) -> 
         log_file.close()
     await p.wait()
 
-    saved_totals: Optional[dict] = None
+    saved_totals: dict | None = None
     async with proc_lock:
         if current_run and current_run.get("run_id") == run_id:
             saved_totals = dict(current_run["totals"])

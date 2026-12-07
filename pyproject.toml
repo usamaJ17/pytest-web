@@ -18,7 +18,6 @@ classifiers = [
     "Intended Audience :: Developers",
     "Framework :: Pytest",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
@@ -27,7 +26,7 @@ classifiers = [
     "Topic :: Software Development :: Testing",
     "Topic :: Utilities",
 ]
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = [
     "fastapi>=0.110",
     "uvicorn[standard]>=0.27",
@@ -74,7 +73,7 @@ write_to = "pytest_web/_version.py"
 version = "0.0.0"
 
 [tool.poetry.dependencies]
-python          = ">=3.9"
+python          = ">=3.10"
 fastapi         = ">=0.110"
 "uvicorn[standard]" = ">=0.27"
 pytest          = ">=7.0"
@@ -91,7 +90,7 @@ cowsay          = ">=6.1"
 # ── Ruff — linter + formatter ────────────────────────────────────────
 [tool.ruff]
 line-length = 100
-target-version = "py39"
+target-version = "py310"
 # Docusaurus site — code snippets in the Markdown are hand-formatted for readers
 extend-exclude = ["docs"]
 

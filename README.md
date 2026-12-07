@@ -142,7 +142,7 @@ Your `pytest.ini`, `conftest.py`, fixtures, and plugins are all used normally �
 
 ## Compatibility
 
-- Python 3.9 – 3.13
+- Python 3.10 – 3.14
 - pytest 7+
 - pytest-xdist 3+ (installed automatically as a dependency)
 - Works with any pytest plugin (playwright, django, anyio, etc.)

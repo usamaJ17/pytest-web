@@ -10,7 +10,6 @@ import queue
 import threading
 import time
 import urllib.request
-from typing import Optional
 
 COLLECT_FILE = os.environ.get("PYTEST_WEB_COLLECT_FILE")
 WEBHOOK = os.environ.get("PYTEST_WEB_WEBHOOK")
@@ -66,7 +65,7 @@ def _is_xdist_worker() -> bool:
     return _session is not None and hasattr(_session.config, "workerinput")
 
 
-def _item_line(item) -> Optional[int]:
+def _item_line(item) -> int | None:
     """1-based line of the test definition, or None if pytest doesn't know it."""
     try:
         lineno = item.location[1]
@@ -81,7 +80,7 @@ def _rootdir() -> str:
     return os.getcwd()
 
 
-def _crash_location(report) -> Optional[dict]:
+def _crash_location(report) -> dict | None:
     """Where a failure happened, for "jump to line" in the UI.
 
     Prefers the deepest traceback frame inside the test's own file (the line
