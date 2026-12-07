@@ -4,10 +4,76 @@
         <title>pytest-web Blog</title>
         <link>https://usamaJ17.github.io/pytest-web/blog</link>
         <description>pytest-web Blog</description>
-        <lastBuildDate>Thu, 07 May 2026 00:00:00 GMT</lastBuildDate>
+        <lastBuildDate>Mon, 07 Dec 2026 00:00:00 GMT</lastBuildDate>
         <docs>https://validator.w3.org/feed/docs/rss2.html</docs>
         <generator>https://github.com/jpmonette/feed</generator>
         <language>en</language>
+        <item>
+            <title><![CDATA[What's new in pytest-web 1.1 & 1.2: re-run failed, a log panel that keeps up, and jump-to-line]]></title>
+            <link>https://usamaJ17.github.io/pytest-web/blog/whats-new-in-1-2</link>
+            <guid>https://usamaJ17.github.io/pytest-web/blog/whats-new-in-1-2</guid>
+            <pubDate>Mon, 07 Dec 2026 00:00:00 GMT</pubDate>
+            <description><![CDATA[pytest-web 1.1 and 1.2 add one-click re-run of failures, a progress bar, per-file results, jump-to-line for failures, keyboard shortcuts, and a log panel that stays fast with tens of thousands of lines.]]></description>
+            <content:encoded><![CDATA[<p>pytest-web 1.1 and 1.2 are mostly about the day-to-day loop: run, see what broke, jump to it, fix, re-run.
+It also fixes the thing people hit most on big suites: the output log slowing the browser down.</p>
+<div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#393A34;--prism-background-color:#f6f8fa"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#393A34;background-color:#f6f8fa"><code class="codeBlockLines_e6Vv"><div class="token-line" style="color:#393A34"><span class="token plain">pip </span><span class="token function" style="color:#d73a49">install</span><span class="token plain"> </span><span class="token parameter variable" style="color:#36acaa">--upgrade</span><span class="token plain"> pytest-web</span><br></div></code></pre></div></div>
+<!-- -->
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="a-log-panel-that-keeps-up">A log panel that keeps up<a href="https://usamaj17.github.io/pytest-web/blog/whats-new-in-1-2#a-log-panel-that-keeps-up" class="hash-link" aria-label="Direct link to A log panel that keeps up" title="Direct link to A log panel that keeps up" translate="no">​</a></h2>
+<p>Before, every line of pytest output went into the page on its own, with no limit. A noisy suite
+could pile hundreds of thousands of elements into the page and make the browser lag.</p>
+<p>Now:</p>
+<ul>
+<li class="">The server sends output in <strong>batches every 100 ms</strong>, and the page draws it once per frame.</li>
+<li class="">Only the <strong>newest 5,000 lines</strong> stay on screen. The header tells you, e.g.
+<code>(60,083 lines, showing last 5,000)</code>.</li>
+<li class=""><strong>Live</strong> toggle: untick it and the server stops sending output to that tab entirely.</li>
+<li class=""><strong>⤓ Download</strong> gives you the full, untruncated log of the last run, even mid-run.</li>
+<li class="">Auto-scroll only follows new output while you're at the bottom, so you can scroll up and read.</li>
+</ul>
+<p>In our test, a run printing 60,000 lines showed no main-thread stall longer than 50 ms.</p>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="re-run-failed-in-one-click">Re-run failed, in one click<a href="https://usamaj17.github.io/pytest-web/blog/whats-new-in-1-2#re-run-failed-in-one-click" class="hash-link" aria-label="Direct link to Re-run failed, in one click" title="Direct link to Re-run failed, in one click" translate="no">​</a></h2>
+<p>The most common loop now has its own button: <strong>↻ Re-run failed (N)</strong> runs every failed test,
+whatever is checked or filtered. Results for everything else stay as they were.</p>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="see-where-the-run-is">See where the run is<a href="https://usamaj17.github.io/pytest-web/blog/whats-new-in-1-2#see-where-the-run-is" class="hash-link" aria-label="Direct link to See where the run is" title="Direct link to See where the run is" translate="no">​</a></h2>
+<ul>
+<li class="">A <strong>progress bar</strong> with <code>done/total · elapsed</code>. It turns red on the first failure and picks up
+where it was if you reload the page mid-run.</li>
+<li class=""><strong>Per-file badges</strong> (✓ 3 ✗ 1 – 1) in each file header, plus collapse/expand-all buttons.</li>
+<li class=""><strong>Sort: Slowest first</strong> to find the tests that drag your suite down.</li>
+<li class="">The <strong>browser tab</strong> shows <code>(7/10)</code> while running and <code>✗ 3 failed</code> when done, so you can watch a
+long run from another tab.</li>
+</ul>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="jump-straight-to-the-code">Jump straight to the code<a href="https://usamaj17.github.io/pytest-web/blog/whats-new-in-1-2#jump-straight-to-the-code" class="hash-link" aria-label="Direct link to Jump straight to the code" title="Direct link to Jump straight to the code" translate="no">​</a></h2>
+<p>Hover a test row and click the editor icon to open the test <strong>at its definition</strong>. Expand a failure
+and the traceback starts with a <strong>↗ file<!-- -->:line</strong> link to the failing line. Works with VS Code,
+Cursor, PyCharm and Antigravity.</p>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="smaller-things-in-11">Smaller things in 1.1<a href="https://usamaj17.github.io/pytest-web/blog/whats-new-in-1-2#smaller-things-in-11" class="hash-link" aria-label="Direct link to Smaller things in 1.1" title="Direct link to Smaller things in 1.1" translate="no">​</a></h2>
+<ul>
+<li class="">The param builder and env vars are folded under <strong>▸ Options</strong>, giving the test list more room.</li>
+<li class="">The theme follows your OS light/dark setting until you pick one.</li>
+<li class="">Buttons, counters and file headers work with the keyboard.</li>
+</ul>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="new-in-12">New in 1.2<a href="https://usamaj17.github.io/pytest-web/blog/whats-new-in-1-2#new-in-12" class="hash-link" aria-label="Direct link to New in 1.2" title="Direct link to New in 1.2" translate="no">​</a></h2>
+<ul>
+<li class=""><strong>Keyboard shortcuts</strong>: <code>Ctrl/⌘+Enter</code> runs, <code>Esc</code> cancels, <code>/</code> focuses the filter.</li>
+<li class="">A <strong>checkbox on each file header</strong> selects or deselects the whole file.</li>
+<li class="">Parametrize ids like <code>[safari-production]</code> are dimmed so test names line up.</li>
+<li class="">The <strong>Add Param</strong> dropdown is searchable: type <code>hea</code> and it narrows to <code>--headed</code>.</li>
+<li class=""><code>pytest-web --version</code>.</li>
+<li class="">A cancelled run now shows "Stopped" in the tab title instead of "done".</li>
+</ul>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="breaking-ish-python-310">Breaking-ish: Python 3.10+<a href="https://usamaj17.github.io/pytest-web/blog/whats-new-in-1-2#breaking-ish-python-310" class="hash-link" aria-label="Direct link to Breaking-ish: Python 3.10+" title="Direct link to Breaking-ish: Python 3.10+" translate="no">​</a></h2>
+<p>Python 3.9 reached end of life in October 2025, so pytest-web 1.1+ needs <strong>Python 3.10 or newer</strong>.
+On 3.9, pip keeps installing 1.0.</p>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="try-it-on-the-demo-suite">Try it on the demo suite<a href="https://usamaj17.github.io/pytest-web/blog/whats-new-in-1-2#try-it-on-the-demo-suite" class="hash-link" aria-label="Direct link to Try it on the demo suite" title="Direct link to Try it on the demo suite" translate="no">​</a></h2>
+<p>The repo now ships a small fake-shop suite with failures, skips, parametrize and a noisy test,
+handy for a quick look:</p>
+<div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#393A34;--prism-background-color:#f6f8fa"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#393A34;background-color:#f6f8fa"><code class="codeBlockLines_e6Vv"><div class="token-line" style="color:#393A34"><span class="token function" style="color:#d73a49">git</span><span class="token plain"> clone https://github.com/usamaJ17/pytest-web.git</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">pytest-web </span><span class="token parameter variable" style="color:#36acaa">--cwd</span><span class="token plain"> pytest-web/examples/demo</span><br></div></code></pre></div></div>
+<p>Feedback and ideas are welcome on <a href="https://github.com/usamaJ17/pytest-web/issues" target="_blank" rel="noopener noreferrer" class="">GitHub</a>.</p>]]></content:encoded>
+            <category>pytest</category>
+            <category>testing</category>
+            <category>developer tools</category>
+        </item>
         <item>
             <title><![CDATA[Stop editing your test files just to run a subset — use pytest-web instead]]></title>
             <link>https://usamaJ17.github.io/pytest-web/blog/introducing-pytest-web</link>
@@ -48,6 +114,9 @@
 <p>After a run, click the <strong>failed</strong> counter at the top. The view filters to show only failed tests. Click <strong>▶ Run Selected</strong>. Only those tests run — nothing else.</p>
 <p>No <code>-k</code> expression. No copy-pasting node IDs. No editing any file. Just two clicks.</p>
 <p>This loop — run → filter to failed → fix → re-run failures — is where pytest-web saves the most time day to day.</p>
+<p>:::tip Update — v1.1
+There's now a dedicated <strong>↻ Re-run failed</strong> button that does this in a single click. See <a class="" href="https://usamaj17.github.io/pytest-web/blog/whats-new-in-1-2">what's new in 1.1 &amp; 1.2</a>.
+:::</p>
 <hr>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="run-tests-in-parallel">Run tests in parallel<a href="https://usamaj17.github.io/pytest-web/blog/introducing-pytest-web#run-tests-in-parallel" class="hash-link" aria-label="Direct link to Run tests in parallel" title="Direct link to Run tests in parallel" translate="no">​</a></h2>
 <p>Set the <strong>Workers</strong> field to any number and pytest-web runs your suite with <code>pytest-xdist</code> automatically. No config changes needed:</p>
@@ -66,7 +135,7 @@
 <p>If you use Allure for test reporting, pytest-web has you covered. After your tests run:</p>
 <ol>
 <li class="">Click <strong>Open Report</strong> in the Allure bar at the bottom</li>
-<li class="">pytest-web generates the report and opens it in your browser automatically</li>
+<li class="">pytest-web generates the report, serves it, and shows a link to open it</li>
 <li class="">Every time you regenerate, history is carried forward — so trend graphs and retry counts work out of the box</li>
 </ol>
 <p>No commands to remember. No manual <code>allure generate &amp;&amp; allure open</code>. Just one click.</p>
