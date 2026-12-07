@@ -224,6 +224,7 @@ function onSessionEnd(_msg) {
   state.run.ids = new Set();
   if (state.sort === 'duration') applySort(); // new durations — re-rank once, not mid-run
   applyFilter();
+  loadAllureStatus(); // a first run may have just created the results folder
 }
 
 // ── Run progress ──────────────────────────────────────────────────
@@ -283,8 +284,11 @@ function updateTabStatus() {
     status = 'running';
     title  = `(${r.done}/${r.total}) pytest-web`;
   } else if (r.endedAt) {
-    status = r.failed ? 'failed' : 'passed';
-    title  = r.failed ? `✗ ${r.failed} failed · pytest-web` : `✓ ${r.done} done · pytest-web`;
+    const stopped = r.done < r.total;
+    status = r.failed ? 'failed' : stopped ? 'idle' : 'passed';
+    if (r.failed)     title = `✗ ${r.failed} failed · pytest-web`;
+    else if (stopped) title = `■ Stopped ${r.done}/${r.total} · pytest-web`;
+    else              title = `✓ ${r.done} done · pytest-web`;
   }
   if (document.title !== title) document.title = title;
   if (state.tabStatus === status) return;
@@ -381,7 +385,19 @@ function buildFileGroup(file, nodeids) {
     openInEditor(file);
   });
 
-  header.append(toggle, stats, count, openBtn);
+  // Selects/deselects the file's visible tests (same rule as "All")
+  const fileChk = document.createElement('input');
+  fileChk.type      = 'checkbox';
+  fileChk.className = 'file-check';
+  fileChk.checked   = true;
+  fileChk.title     = 'Select all tests in this file';
+  fileChk.setAttribute('aria-label', `Select all tests in ${file}`);
+  fileChk.addEventListener('click', e => e.stopPropagation()); // don't collapse the group
+  fileChk.addEventListener('change', () => {
+    setSelected(nodeids.filter(id => !rowEl(id).hidden), fileChk.checked);
+  });
+
+  header.append(fileChk, toggle, stats, count, openBtn);
   header.addEventListener('click', () => setGroupCollapsed(group, !body.hidden));
   group.appendChild(header);
 
@@ -389,7 +405,7 @@ function buildFileGroup(file, nodeids) {
   for (const nodeid of nodeids) body.appendChild(buildTestRow(nodeid));
   group.appendChild(body);
 
-  state.groups.set(file, { el: group, body, stats, ids: nodeids });
+  state.groups.set(file, { el: group, body, stats, check: fileChk, ids: nodeids });
   return group;
 }
 
@@ -446,8 +462,16 @@ function buildTestRow(nodeid) {
   // Strip the file prefix; replace :: separators (class › method) for readability
   const parts    = nodeid.split('::');
   const nameText = (parts.length > 1 ? parts.slice(1) : parts).join(' › ');
-  const nameEl   = mk('span', 'test-name', nameText);
+  const nameEl   = mk('span', 'test-name');
   nameEl.title   = nodeid;
+  // Dim the parametrize id ("test_add[1-2-3]") so the test names line up
+  const lastSep  = nameText.lastIndexOf(' › ');
+  const bracket  = nameText.indexOf('[', lastSep < 0 ? 0 : lastSep);
+  if (bracket > 0 && nameText.endsWith(']')) {
+    nameEl.append(nameText.slice(0, bracket), mk('span', 'test-params', nameText.slice(bracket)));
+  } else {
+    nameEl.textContent = nameText;
+  }
 
   const dur = mk('span', 'test-duration');
 
@@ -617,6 +641,23 @@ function syncSelectAllCheckbox() {
   const sa      = $('select-all');
   sa.checked       = visible.length > 0 && sel === visible.length;
   sa.indeterminate = sel > 0 && sel < visible.length;
+
+  // Per-file checkboxes follow the same visible-only rule
+  for (const g of state.groups.values()) {
+    const ids = g.ids.filter(id => !rowEl(id).hidden);
+    const n   = ids.filter(id => state.tests.get(id)?.selected).length;
+    g.check.checked       = ids.length > 0 && n === ids.length;
+    g.check.indeterminate = n > 0 && n < ids.length;
+  }
+}
+
+function setSelected(nodeids, checked) {
+  for (const id of nodeids) {
+    state.tests.get(id).selected = checked;
+    rowEl(id).querySelector('.test-check').checked = checked;
+  }
+  syncSelectAllCheckbox();
+  updateCommandPreview();
 }
 
 // ── Command preview ───────────────────────────────────────────────
@@ -910,6 +951,47 @@ function initLogResize() {
   });
 }
 
+// ── Clipboard ─────────────────────────────────────────────────────
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch (_) {
+    // navigator.clipboard is missing on plain-http non-localhost pages
+    // (e.g. --host 0.0.0.0 opened by IP) — fall back to the legacy copy command
+    const ta = mk('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (_) {}
+    ta.remove();
+    return ok;
+  }
+}
+
+// ── Toast ─────────────────────────────────────────────────────────
+// Short confirmation in the top-right corner that fades out by itself
+let toastTimer = null;
+
+function showToast(message, kind = 'success') {
+  const el = $('toast');
+  el.textContent  = (kind === 'error' ? '✕  ' : '✓  ') + message;
+  el.dataset.kind = kind;
+  el.hidden = false;
+  // Restart the fade-in if it's already showing (e.g. copy clicked twice)
+  el.classList.remove('show');
+  void el.offsetWidth;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.classList.remove('show');
+    toastTimer = setTimeout(() => { el.hidden = true; }, 200);
+  }, 2000);
+}
+
 // ── Error banner ──────────────────────────────────────────────────
 function showError(msg) {
   let banner = $('error-banner');
@@ -1078,6 +1160,133 @@ async function loadProjectOptions() {
   select.appendChild(group);
 }
 
+// ── Searchable param picker ───────────────────────────────────────
+// The hidden <select> stays the source of truth (project options are added
+// to it by loadProjectOptions); this input + list only make it searchable.
+const squash = s => s.replace(/\s+/g, ' ').trim();
+
+function paramParts(opt) {
+  // "-k   keyword filter" → { flag: "-k", desc: "keyword filter" }
+  const label = squash(opt.textContent);
+  const desc  = label.startsWith(opt.value) ? label.slice(opt.value.length).trim() : '';
+  return { flag: opt.value, desc, label };
+}
+
+function withMatch(text, q) {
+  // Text node(s) with the first case-insensitive match of q wrapped in <mark>
+  const i = q ? text.toLowerCase().indexOf(q) : -1;
+  if (i < 0) return [text];
+  return [text.slice(0, i), mk('mark', '', text.slice(i, i + q.length)), text.slice(i + q.length)];
+}
+
+function initParamCombo() {
+  const input  = $('param-search');
+  const list   = $('param-list');
+  const select = $('param-select');
+  let items  = [];  // [{ opt, el }] currently listed
+  let active = -1;
+
+  const showSelected = () => {
+    const opt = select.selectedOptions[0];
+    input.value = opt ? paramParts(opt).label : '';
+  };
+
+  const setActive = i => {
+    items[active]?.el.classList.remove('active');
+    active = i;
+    const item = items[i];
+    if (item) {
+      item.el.classList.add('active');
+      item.el.scrollIntoView({ block: 'nearest' });
+      input.setAttribute('aria-activedescendant', item.el.id);
+    } else {
+      input.removeAttribute('aria-activedescendant');
+    }
+  };
+
+  const render = query => {
+    const q = query.trim().toLowerCase();
+    list.textContent = '';
+    items  = [];
+    active = -1;
+    for (const group of select.querySelectorAll('optgroup')) {
+      const matches = [...group.querySelectorAll('option')]
+        .filter(o => !q || paramParts(o).label.toLowerCase().includes(q));
+      if (!matches.length) continue;
+      const header = mk('li', 'param-group', group.label);
+      header.setAttribute('role', 'presentation');
+      list.appendChild(header);
+      for (const opt of matches) {
+        const { flag, desc } = paramParts(opt);
+        const el = mk('li', 'param-item');
+        el.id = `param-opt-${items.length}`;
+        el.setAttribute('role', 'option');
+        const flagEl = mk('span', 'param-flag');
+        const descEl = mk('span', 'param-desc');
+        flagEl.append(...withMatch(flag, q));
+        descEl.append(...withMatch(desc, q));
+        el.append(flagEl, descEl);
+        const index = items.length;
+        // mousedown (not click) so the input keeps focus and doesn't close the list first
+        el.addEventListener('mousedown', e => { e.preventDefault(); choose(opt); });
+        el.addEventListener('mousemove', () => { if (active !== index) setActive(index); });
+        items.push({ opt, el });
+        list.appendChild(el);
+      }
+    }
+    if (!items.length) list.appendChild(mk('li', 'param-empty', 'No matching params'));
+    const current = items.findIndex(it => it.opt === select.selectedOptions[0]);
+    setActive(q ? 0 : Math.max(current, 0));
+  };
+
+  const open = () => {
+    if (!list.hidden) return;
+    // Start from an empty query; the current choice stays visible as the placeholder
+    input.placeholder = input.value;
+    input.value = '';
+    list.hidden = false;
+    input.setAttribute('aria-expanded', 'true');
+    render('');
+  };
+
+  const close = () => {
+    if (list.hidden) return;
+    list.hidden = true;
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+    showSelected();
+  };
+
+  const choose = opt => {
+    opt.selected = true;
+    select.dispatchEvent(new Event('change'));
+    close();
+    // Next step: type the value, or (for flags) press Enter to add
+    (opt.dataset.type === 'flag' ? $('btn-add-param') : $('param-value')).focus();
+  };
+
+  input.addEventListener('focus', open);
+  input.addEventListener('click', open);
+  input.addEventListener('blur', close);
+  input.addEventListener('input', () => { open(); render(input.value); });
+  input.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (list.hidden) return open();
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      setActive(Math.min(items.length - 1, Math.max(0, active + step)));
+    } else if (e.key === 'Enter' && !hasModifier(e)) {
+      e.preventDefault();
+      if (!list.hidden && items[active]) choose(items[active].opt);
+    } else if (e.key === 'Escape' && !list.hidden) {
+      e.preventDefault(); // close the list only — don't let Esc cancel a run
+      close();
+    }
+  });
+
+  showSelected();
+}
+
 function syncParamValueInput() {
   const opt      = $('param-select').selectedOptions[0];
   const isFlag   = opt && opt.dataset.type === 'flag';
@@ -1209,7 +1418,8 @@ function initListeners() {
     savePrefs();
   });
 
-  $('args').addEventListener('keydown', e => { if (e.key === 'Enter') fetchTests(); });
+  // Plain Enter only — Ctrl/⌘+Enter is the global "run" shortcut
+  $('args').addEventListener('keydown', e => { if (e.key === 'Enter' && !hasModifier(e)) fetchTests(); });
   $('args').addEventListener('input', updateCommandPreview);
 
   $('workers').addEventListener('input', () => { updateCommandPreview(); savePrefs(); });
@@ -1217,17 +1427,7 @@ function initListeners() {
   $('select-all').addEventListener('change', e => {
     // Toggle only the currently-visible tests, preserving selections of
     // hidden tests so switching filters doesn't lose prior state.
-    const checked = e.target.checked;
-    const visible = new Set(visibleNodeids());
-    for (const [id, t] of state.tests) {
-      if (visible.has(id)) t.selected = checked;
-    }
-    for (const row of document.querySelectorAll('.test-row')) {
-      if (visible.has(row.dataset.nodeid)) {
-        row.querySelector('.test-check').checked = checked;
-      }
-    }
-    updateCommandPreview();
+    setSelected(visibleNodeids(), e.target.checked);
   });
 
   $('filter').addEventListener('input', e => {
@@ -1249,15 +1449,19 @@ function initListeners() {
   });
 
   $('param-select').addEventListener('change', syncParamValueInput);
-  $('param-value').addEventListener('keydown', e => { if (e.key === 'Enter') addParam(); });
+  initParamCombo();
+  $('param-value').addEventListener('keydown', e => { if (e.key === 'Enter' && !hasModifier(e)) addParam(); });
   $('btn-add-param').addEventListener('click', addParam);
   syncParamValueInput();
 
-  $('btn-copy').addEventListener('click', () => {
-    navigator.clipboard?.writeText($('command-text').textContent).then(() => {
+  $('btn-copy').addEventListener('click', async () => {
+    if (await copyText($('command-text').textContent)) {
       $('btn-copy').textContent = '✓';
       setTimeout(() => { $('btn-copy').textContent = '⎘'; }, 1400);
-    });
+      showToast('pytest command copied to clipboard');
+    } else {
+      showToast("Couldn't copy — the browser blocked clipboard access", 'error');
+    }
   });
 
   $('log-header').addEventListener('click', () => setLogOpen(!state.logOpen));
@@ -1334,7 +1538,10 @@ function initEditorPicker() {
     if (!menu.hidden && !wrap.contains(e.target)) close();
   });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && !menu.hidden) close();
+    if (e.key === 'Escape' && !menu.hidden) {
+      e.preventDefault(); // this Esc closes the menu — don't also cancel a run
+      close();
+    }
   });
 }
 
@@ -1396,6 +1603,56 @@ function initThemeSwitcher() {
   if (sel) sel.addEventListener('change', () => applyTheme(sel.value));
 }
 
+// ── Keyboard shortcuts ────────────────────────────────────────────
+//   Ctrl/⌘+Enter  run selected (works while typing)
+//   Esc           cancel the running tests
+//   /             focus the filter box
+const IS_MAC  = /Mac|iPhone|iPad/.test(navigator.platform);
+const MOD_KEY = IS_MAC ? '⌘' : 'Ctrl';
+
+function hasModifier(e) {
+  // Shift is excluded: on some layouts "/" itself needs Shift
+  return e.ctrlKey || e.metaKey || e.altKey;
+}
+
+function isTypingTarget(el) {
+  if (!el) return false;
+  if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+  return el.tagName === 'INPUT' && el.type !== 'checkbox';
+}
+
+function initShortcuts() {
+  document.addEventListener('keydown', e => {
+    if (e.defaultPrevented || e.isComposing) return;
+    const mod = IS_MAC ? e.metaKey : e.ctrlKey;
+
+    if (e.key === 'Enter' && mod && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      if (!$('btn-run').disabled) runSelected();
+      return;
+    }
+    // Esc and / must not steal keys from a text field
+    if (isTypingTarget(document.activeElement)) return;
+
+    if (e.key === 'Escape' && state.running) {
+      e.preventDefault();
+      cancelRun();
+    } else if (e.key === '/' && !hasModifier(e)) {
+      e.preventDefault();
+      $('filter').focus();
+      $('filter').select();
+    }
+  });
+
+  // Advertise the shortcuts where people look for them
+  $('btn-run').title    = `Run selected tests (${MOD_KEY}+Enter)`;
+  $('btn-cancel').title = 'Cancel the run (Esc)';
+  $('btn-run').setAttribute('aria-keyshortcuts', IS_MAC ? 'Meta+Enter' : 'Control+Enter');
+  $('btn-cancel').setAttribute('aria-keyshortcuts', 'Escape');
+  $('filter').setAttribute('aria-keyshortcuts', '/');
+  $('mod-key').textContent = MOD_KEY;
+}
+
 // ── Boot ──────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
   loadTheme();
@@ -1403,6 +1660,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initEditorPicker();
   loadEditor();
   initListeners();
+  initShortcuts();
   initLogResize();
   loadPrefs();
   updateTabStatus();

@@ -43,6 +43,7 @@ def main() -> None:
     parser.add_argument(
         "--no-browser", action="store_true", help="Don't open browser automatically"
     )
+    parser.add_argument("--version", action="version", version=f"pytest-web {__version__}")
     args = parser.parse_args()
 
     cwd = os.path.abspath(args.cwd or os.getcwd())

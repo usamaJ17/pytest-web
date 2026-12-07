@@ -90,6 +90,10 @@ No `-k` expression. No copy-pasting node IDs. No editing any file. Just two clic
 
 This loop — run → filter to failed → fix → re-run failures — is where pytest-web saves the most time day to day.
 
+:::tip Update — v1.1
+There's now a dedicated **↻ Re-run failed** button that does this in a single click. See [what's new in 1.1 & 1.2](/blog/whats-new-in-1-2).
+:::
+
 ---
 
 ## Run tests in parallel
@@ -121,7 +125,7 @@ Variables are saved to localStorage and restored on page reload. Type `NAME=valu
 If you use Allure for test reporting, pytest-web has you covered. After your tests run:
 
 1. Click **Open Report** in the Allure bar at the bottom
-2. pytest-web generates the report and opens it in your browser automatically
+2. pytest-web generates the report, serves it, and shows a link to open it
 3. Every time you regenerate, history is carried forward — so trend graphs and retry counts work out of the box
 
 No commands to remember. No manual `allure generate && allure open`. Just one click.

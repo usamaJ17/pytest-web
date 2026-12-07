@@ -460,6 +460,10 @@ def _detect_allure_dir() -> str | None:
         except Exception:
             pass
 
+    # Not in config (e.g. set from conftest.py) — fall back to Allure's conventional folder
+    if (cwd / "allure-results").is_dir():
+        return "allure-results"
+
     return None
 
 

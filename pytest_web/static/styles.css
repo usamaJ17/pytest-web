@@ -200,12 +200,16 @@ header {
 }
 
 .brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   font-family: var(--font-mono);
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 700;
   color: var(--accent);
   letter-spacing: 0.04em;
 }
+.brand-icon { width: 24px; height: 24px; flex-shrink: 0; }
 
 /* ── Theme select ──────────────────────────────────────────────── */
 .theme-select {
@@ -454,25 +458,55 @@ input[type="checkbox"] {
 }
 .param-builder .section-label { flex-shrink: 0; white-space: nowrap; }
 
-.param-select {
-  background: var(--bg);
+/* Searchable param picker */
+.param-combo { position: relative; width: 240px; flex-shrink: 0; }
+.param-combo::after {
+  content: "▾";
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 10px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+input.param-search { font-size: 12px; padding-right: 26px; cursor: pointer; }
+input.param-search:focus { cursor: text; }
+.param-list {
+  position: absolute;
+  top: 36px;
+  left: 0;
+  min-width: 360px;
+  max-height: 320px;
+  overflow-y: auto;
+  list-style: none;
+  padding: 4px 0;
+  background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  padding: 0 8px;
-  outline: none;
-  cursor: pointer;
-  transition: border-color 0.15s;
-  width: 220px;
-  flex-shrink: 0;
-  height: 32px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  z-index: 30;
 }
-.param-select:focus,
-.param-select:hover { border-color: var(--accent); }
-.param-select option,
-.param-select optgroup { background: var(--bg-elevated); color: var(--text); }
+.param-group {
+  padding: 6px 10px 2px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.param-item {
+  display: flex;
+  gap: 12px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.param-item.active { background: var(--bg-hover); }
+.param-item mark { background: none; color: var(--yellow); font-weight: 700; }
+.param-flag { color: var(--accent); font-weight: 600; min-width: 110px; white-space: nowrap; }
+.param-desc { color: var(--text-dim); }
+.param-empty { padding: 8px 10px; font-size: 12px; color: var(--text-muted); }
 
 .param-value-input { flex: 1; min-width: 0; }
 .param-value-input:disabled { opacity: 0.35; cursor: not-allowed; }
@@ -587,12 +621,40 @@ input.env-val { flex: 1; width: auto; min-width: 0; }
 }
 .empty-state strong { color: var(--text-dim); }
 .empty-hint { margin-top: 8px; font-size: 12px; }
-.empty-hint code {
+.empty-hint code,
+.empty-hint kbd {
+  font: inherit;
   color: var(--text-dim);
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 1px 6px;
+}
+
+/* ── Toast ─────────────────────────────────────────────────────── */
+.toast {
+  position: fixed;
+  top: 56px;
+  right: 18px;
+  z-index: 50;
+  padding: 8px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--green);
+  border-radius: var(--radius);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-6px);
+  transition: opacity 0.18s, transform 0.18s;
+}
+.toast.show { opacity: 1; transform: translateY(0); }
+.toast[data-kind="error"] { border-left-color: var(--red); }
+@media (prefers-reduced-motion: reduce) {
+  .toast { transition: none; transform: none; }
 }
 
 /* ── Error banner ──────────────────────────────────────────────── */
@@ -640,6 +702,7 @@ input.env-val { flex: 1; width: auto; min-width: 0; }
   user-select: none;
 }
 .file-header:hover { background: var(--bg-hover); }
+.file-check { margin-right: 2px; }
 .file-toggle {
   display: flex;
   align-items: center;
@@ -736,6 +799,9 @@ input.env-val { flex: 1; width: auto; min-width: 0; }
   white-space: nowrap;
   color: var(--text);
 }
+/* Parametrize id, e.g. the "[1-2-3]" in test_add[1-2-3] */
+.test-params { color: var(--text-muted); }
+
 .test-duration {
   font-family: var(--font-mono);
   font-size: 11px;
