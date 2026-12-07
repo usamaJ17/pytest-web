@@ -587,7 +587,9 @@ input.env-val { flex: 1; width: auto; min-width: 0; }
 }
 .empty-state strong { color: var(--text-dim); }
 .empty-hint { margin-top: 8px; font-size: 12px; }
-.empty-hint code {
+.empty-hint code,
+.empty-hint kbd {
+  font: inherit;
   color: var(--text-dim);
   background: var(--bg-elevated);
   border: 1px solid var(--border);
@@ -736,6 +738,9 @@ input.env-val { flex: 1; width: auto; min-width: 0; }
   white-space: nowrap;
   color: var(--text);
 }
+/* Parametrize id, e.g. the "[1-2-3]" in test_add[1-2-3] */
+.test-params { color: var(--text-muted); }
+
 .test-duration {
   font-family: var(--font-mono);
   font-size: 11px;

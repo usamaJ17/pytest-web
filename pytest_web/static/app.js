@@ -283,8 +283,11 @@ function updateTabStatus() {
     status = 'running';
     title  = `(${r.done}/${r.total}) pytest-web`;
   } else if (r.endedAt) {
-    status = r.failed ? 'failed' : 'passed';
-    title  = r.failed ? `✗ ${r.failed} failed · pytest-web` : `✓ ${r.done} done · pytest-web`;
+    const stopped = r.done < r.total;
+    status = r.failed ? 'failed' : stopped ? 'idle' : 'passed';
+    if (r.failed)     title = `✗ ${r.failed} failed · pytest-web`;
+    else if (stopped) title = `■ Stopped ${r.done}/${r.total} · pytest-web`;
+    else              title = `✓ ${r.done} done · pytest-web`;
   }
   if (document.title !== title) document.title = title;
   if (state.tabStatus === status) return;
@@ -446,8 +449,16 @@ function buildTestRow(nodeid) {
   // Strip the file prefix; replace :: separators (class › method) for readability
   const parts    = nodeid.split('::');
   const nameText = (parts.length > 1 ? parts.slice(1) : parts).join(' › ');
-  const nameEl   = mk('span', 'test-name', nameText);
+  const nameEl   = mk('span', 'test-name');
   nameEl.title   = nodeid;
+  // Dim the parametrize id ("test_add[1-2-3]") so the test names line up
+  const lastSep  = nameText.lastIndexOf(' › ');
+  const bracket  = nameText.indexOf('[', lastSep < 0 ? 0 : lastSep);
+  if (bracket > 0 && nameText.endsWith(']')) {
+    nameEl.append(nameText.slice(0, bracket), mk('span', 'test-params', nameText.slice(bracket)));
+  } else {
+    nameEl.textContent = nameText;
+  }
 
   const dur = mk('span', 'test-duration');
 
@@ -1209,7 +1220,8 @@ function initListeners() {
     savePrefs();
   });
 
-  $('args').addEventListener('keydown', e => { if (e.key === 'Enter') fetchTests(); });
+  // Plain Enter only — Ctrl/⌘+Enter is the global "run" shortcut
+  $('args').addEventListener('keydown', e => { if (e.key === 'Enter' && !hasModifier(e)) fetchTests(); });
   $('args').addEventListener('input', updateCommandPreview);
 
   $('workers').addEventListener('input', () => { updateCommandPreview(); savePrefs(); });
@@ -1249,7 +1261,7 @@ function initListeners() {
   });
 
   $('param-select').addEventListener('change', syncParamValueInput);
-  $('param-value').addEventListener('keydown', e => { if (e.key === 'Enter') addParam(); });
+  $('param-value').addEventListener('keydown', e => { if (e.key === 'Enter' && !hasModifier(e)) addParam(); });
   $('btn-add-param').addEventListener('click', addParam);
   syncParamValueInput();
 
@@ -1334,7 +1346,10 @@ function initEditorPicker() {
     if (!menu.hidden && !wrap.contains(e.target)) close();
   });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && !menu.hidden) close();
+    if (e.key === 'Escape' && !menu.hidden) {
+      e.preventDefault(); // this Esc closes the menu — don't also cancel a run
+      close();
+    }
   });
 }
 
@@ -1396,6 +1411,56 @@ function initThemeSwitcher() {
   if (sel) sel.addEventListener('change', () => applyTheme(sel.value));
 }
 
+// ── Keyboard shortcuts ────────────────────────────────────────────
+//   Ctrl/⌘+Enter  run selected (works while typing)
+//   Esc           cancel the running tests
+//   /             focus the filter box
+const IS_MAC  = /Mac|iPhone|iPad/.test(navigator.platform);
+const MOD_KEY = IS_MAC ? '⌘' : 'Ctrl';
+
+function hasModifier(e) {
+  // Shift is excluded: on some layouts "/" itself needs Shift
+  return e.ctrlKey || e.metaKey || e.altKey;
+}
+
+function isTypingTarget(el) {
+  if (!el) return false;
+  if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+  return el.tagName === 'INPUT' && el.type !== 'checkbox';
+}
+
+function initShortcuts() {
+  document.addEventListener('keydown', e => {
+    if (e.defaultPrevented || e.isComposing) return;
+    const mod = IS_MAC ? e.metaKey : e.ctrlKey;
+
+    if (e.key === 'Enter' && mod && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      if (!$('btn-run').disabled) runSelected();
+      return;
+    }
+    // Esc and / must not steal keys from a text field
+    if (isTypingTarget(document.activeElement)) return;
+
+    if (e.key === 'Escape' && state.running) {
+      e.preventDefault();
+      cancelRun();
+    } else if (e.key === '/' && !hasModifier(e)) {
+      e.preventDefault();
+      $('filter').focus();
+      $('filter').select();
+    }
+  });
+
+  // Advertise the shortcuts where people look for them
+  $('btn-run').title    = `Run selected tests (${MOD_KEY}+Enter)`;
+  $('btn-cancel').title = 'Cancel the run (Esc)';
+  $('btn-run').setAttribute('aria-keyshortcuts', IS_MAC ? 'Meta+Enter' : 'Control+Enter');
+  $('btn-cancel').setAttribute('aria-keyshortcuts', 'Escape');
+  $('filter').setAttribute('aria-keyshortcuts', '/');
+  $('mod-key').textContent = MOD_KEY;
+}
+
 // ── Boot ──────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
   loadTheme();
@@ -1403,6 +1468,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initEditorPicker();
   loadEditor();
   initListeners();
+  initShortcuts();
   initLogResize();
   loadPrefs();
   updateTabStatus();

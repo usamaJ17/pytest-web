@@ -142,7 +142,7 @@
         <button id="btn-collapse-all" class="btn btn-ghost btn-xs" title="Collapse all files" aria-label="Collapse all files">⊟</button>
         <button id="btn-expand-all" class="btn btn-ghost btn-xs" title="Expand all files" aria-label="Expand all files">⊞</button>
       </div>
-      <input id="filter" type="text" placeholder="filter…" class="filter-input" autocomplete="off">
+      <input id="filter" type="text" placeholder="filter…  ( / )" class="filter-input" autocomplete="off">
       <label class="select-all-label">
         <input type="checkbox" id="select-all" checked> All
       </label>
@@ -154,6 +154,9 @@
     <div class="empty-state" id="empty-state">
       <p>Enter a path or args above and click <strong>Fetch Tests</strong>.</p>
       <p class="empty-hint">Leave it blank for everything, or try <code>tests/</code> · <code>-m smoke</code> · <code>-k login</code></p>
+      <p class="empty-hint">
+        <kbd><span id="mod-key">Ctrl</span>+Enter</kbd> run &nbsp;·&nbsp; <kbd>Esc</kbd> cancel &nbsp;·&nbsp; <kbd>/</kbd> filter
+      </p>
     </div>
   </main>
 

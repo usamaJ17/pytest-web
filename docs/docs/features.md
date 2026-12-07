@@ -34,6 +34,8 @@ test_addition[100-200-300]
 
 No setup needed — pytest-web uses pytest's own collection, so every variant shows up exactly as pytest sees it. You can run a single combination, a subset, or all of them.
 
+The parameter id (the `[1-2-3]` part) is shown in a dimmer colour, so the test names stay easy to scan in long parametrized lists.
+
 ---
 
 ## Parallel runs with xdist
@@ -139,6 +141,18 @@ The `$ pytest ...` command at the bottom updates live as you change selections, 
 :::note
 `-k` and `-m` filters are **stripped** from the run command when you're running by explicit node IDs — they'd otherwise silently exclude tests whose names don't match the expression. The preview reflects this.
 :::
+
+---
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+Enter` (`⌘+Enter` on macOS) | Run selected tests — works even while typing in a field |
+| `Esc` | Cancel the running tests (ignored while typing, or when it closes a menu) |
+| `/` | Jump to the filter box |
+
+The shortcuts are shown on the empty start screen and in the Run / Cancel button tooltips.
 
 ---
 

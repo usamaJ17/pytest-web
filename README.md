@@ -50,7 +50,7 @@ Click **Fetch Tests** (or press Enter in the path/args box) to collect all tests
 
 ### Parameterized tests
 
-Every `@pytest.mark.parametrize` variant is auto-expanded as a separate, individually selectable row (e.g. `test_addition[1-2-3]`, `test_addition[10-20-30]`, …) — no setup needed, since pytest-web uses pytest's own collection. You can run a single combination, a few, or all of them.
+Every `@pytest.mark.parametrize` variant is auto-expanded as a separate, individually selectable row (e.g. `test_addition[1-2-3]`, `test_addition[10-20-30]`, …) — no setup needed, since pytest-web uses pytest's own collection. You can run a single combination, a few, or all of them. The parameter id (`[1-2-3]`) is shown dimmed so the test names line up.
 
 ### Run controls
 
@@ -88,6 +88,14 @@ Pytest's stdout/stderr streams in a collapsible panel at the bottom. Opens autom
 ### Command preview
 
 The `$ pytest ...` command preview updates as you change selections, args, or workers. Click **⎘** to copy it.
+
+### Keyboard shortcuts
+
+| Shortcut | Action |
+|---|---|
+| `Ctrl+Enter` (`⌘+Enter` on macOS) | Run selected tests — works even while typing in a field |
+| `Esc` | Cancel the running tests (ignored while typing, or when it closes a menu) |
+| `/` | Jump to the filter box |
 
 ---
 
