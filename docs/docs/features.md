@@ -52,7 +52,10 @@ pytest-xdist is installed automatically as a dependency. pytest-web handles the 
 ## Run controls
 
 - **▶ Run Selected** — runs only the checked tests that are currently visible under the active filter
+- **↻ Re-run failed (N)** — runs every currently failed test in one click, regardless of checkboxes or filters
 - **■ Cancel** — terminates the pytest process and all xdist workers cleanly (no zombie processes)
+
+While a run is in progress, a **progress bar** shows `done/total · elapsed time` next to the buttons. It turns red as soon as anything fails, shows **Done** or **Stopped** at the end, and picks up where it was if you reload the page mid-run.
 
 :::note
 "Run Selected" respects your current filter. If you've filtered to "failed" and unchecked a few, only the remaining visible checked tests run — hidden tests are never silently included.
@@ -98,7 +101,13 @@ While tests run, each row shows a **pulsing dot** that turns:
 
 Counters update in real time and **accumulate across runs** — so if you run a subset, results from tests not in this run are preserved. Only a fresh **Fetch Tests** resets everything.
 
-Failed tests show an **expand button (▾)** — click it to see the full traceback inline without leaving the page.
+Failed tests show an **expand button (▾)** — click it to see the full traceback inline without leaving the page. The traceback starts with a **↗ file:line** link that opens the failing line in your editor (the deepest frame in the test's own file, falling back to where the exception was raised).
+
+### Per-file summary, collapse & sort
+
+- Each file header shows **✓ passed · ✗ failed · – skipped** counts for that file; files with failures get a red name.
+- **⊟ / ⊞** in the toolbar collapse or expand every file at once.
+- **Sort: Slowest first** orders files by total duration and tests by duration within each file, so slow tests stand out. Re-ranks after each run (not mid-run, so rows don't jump around). Saved to `localStorage`.
 
 ---
 
@@ -109,6 +118,14 @@ Pytest's stdout and stderr stream into a **collapsible panel** at the bottom of 
 - Opens automatically when stderr has content (e.g. test failures, import errors)
 - Shows all xdist worker output merged into a single stream
 - Line count shown in the toggle header
+
+Built for very noisy suites:
+
+- **Live** toggle — untick it to stop streaming output to the browser. The server stops sending log lines to that tab entirely, so even huge outputs cost nothing. Saved to `localStorage`.
+- **Batched rendering** — the server sends lines in batches (every 100 ms) and the page renders at most once per frame. Only the **last 5,000 lines** are kept on screen; the header shows e.g. `(60,083 lines, showing last 5,000)`.
+- **Smart auto-scroll** — the panel follows new output only while you're at the bottom; scroll up to read and it stays put.
+- **⤓ Download** — the server writes every run's full output to a temp file; download it any time (mid-run too), even with Live off.
+- **Clear** — empties the panel.
 
 ---
 
@@ -134,6 +151,8 @@ Use the theme selector (top-right) to switch between **Light**, **Dark**, **Purp
 ## Open in editor
 
 Hover any file row in the test list and you'll see a small **logo of your selected IDE** with a ↗ indicator. Click it to open that file in your editor.
+
+Test rows have the same button on hover — it opens the file **at the line where that test is defined**. For failures, the **↗ file:line** link in the expanded traceback jumps straight to the failing line.
 
 Pick the editor from the dropdown next to the theme selector (top-right). Supported:
 

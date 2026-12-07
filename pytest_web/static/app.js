@@ -2,13 +2,25 @@
 
 // ── State ─────────────────────────────────────────────────────────
 const state = {
-  tests: new Map(),   // nodeid → { selected, status, duration, longrepr }
+  tests: new Map(),   // nodeid → { selected, status, duration, longrepr, crash, line }
+  rows: new Map(),    // nodeid → row element (avoids a DOM query per WS event)
+  groups: new Map(),  // file → { el, body, stats, ids } in collection order
   totals: { total: 0, passed: 0, failed: 0, skipped: 0, running: 0 },
   running: false,
   runId: null,
+  // Current/last run: which tests it covers and how far along it is
+  run: { ids: new Set(), total: 0, done: 0, failed: 0, startedAt: null, endedAt: null, timer: null },
+  sort: 'default',    // 'default' | 'duration'
+  tabStatus: null,    // last favicon state drawn: 'idle' | 'running' | 'passed' | 'failed'
   envVars: [],        // [{k, v}]
-  logLines: 0,
   logOpen: false,
+  log: {
+    enabled: true,    // live streaming on/off (persisted)
+    available: false, // server has a log file for the last run
+    pending: [],      // [[stream, line]] waiting for the next animation frame
+    rafId: null,
+    received: 0,      // lines produced by the run, including ones never rendered
+  },
   ws: null,
   wsConnected: false,
   reconnectDelay: 1000,
@@ -30,6 +42,13 @@ const STATUS = {
   PASSED: 'passed', FAILED: 'failed', SKIPPED: 'skipped',
 };
 
+// Lines kept in the log panel; older ones are dropped (the full log is downloadable)
+const LOG_MAX_DOM_LINES = 5000;
+
+// Terminal colour codes (present when FORCE_COLOR / PY_COLORS is set) render as junk
+const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
+const stripAnsi = s => s.replace(ANSI_RE, '');
+
 // ── DOM helpers ───────────────────────────────────────────────────
 const $  = id => document.getElementById(id);
 const mk = (tag, cls, text) => {
@@ -46,17 +65,32 @@ function loadPrefs() {
     $('workers').value    = localStorage.getItem('pw.workers')   || 1;
     $('allure-dir').value = localStorage.getItem('pw.allureDir') || '';
     state.envVars         = JSON.parse(localStorage.getItem('pw.envVars') || '[]');
+    state.log.enabled     = localStorage.getItem('pw.liveLogs') !== 'false';
+    state.sort            = localStorage.getItem('pw.sort') === 'duration' ? 'duration' : 'default';
     renderEnvVars();
     updateCommandPreview();
+    $('options-panel').open = localStorage.getItem('pw.optionsOpen') === 'true';
   } catch (_) {}
+  $('log-live').checked = state.log.enabled;
+  $('sort-select').value = state.sort;
+  updateLogCount();
 }
 
 function savePrefs() {
   try {
-    localStorage.setItem('pw.args',    $('args').value);
-    localStorage.setItem('pw.workers', $('workers').value);
-    localStorage.setItem('pw.envVars', JSON.stringify(state.envVars));
+    localStorage.setItem('pw.args',     $('args').value);
+    localStorage.setItem('pw.workers',  $('workers').value);
+    localStorage.setItem('pw.envVars',  JSON.stringify(state.envVars));
+    localStorage.setItem('pw.liveLogs', String(state.log.enabled));
+    localStorage.setItem('pw.sort',     state.sort);
   } catch (_) {}
+  updateOptionsHint();
+}
+
+function updateOptionsHint() {
+  // Folded Options still tell you whether env vars are being injected
+  const n = state.envVars.filter(ev => ev.k.trim()).length;
+  $('options-hint').textContent = n ? `· ${n} env var${n === 1 ? '' : 's'}` : '';
 }
 
 // ── WebSocket ─────────────────────────────────────────────────────
@@ -68,6 +102,7 @@ function initWS() {
     state.wsConnected    = true;
     state.reconnectDelay = 1000;
     setWSIndicator(true);
+    sendLogSubscription();
   };
 
   ws.onmessage = ({ data }) => {
@@ -97,35 +132,42 @@ function handleWSMsg(msg) {
     case 'test_start':    onTestStart(msg);      break;
     case 'test_end':      onTestEnd(msg);        break;
     case 'session_end':   onSessionEnd(msg);     break;
-    case 'log':           appendLog(msg.stream, msg.line); break;
+    case 'log_batch':     onLogBatch(msg);       break;
   }
 }
 
 function onSnapshot(msg) {
   // Fired once on WS connect. If a run is in progress, sync test states.
+  if (msg.has_log) { state.log.available = true; updateLogCount(); }
   if (!msg.running) return;
   state.running = true;
   state.runId   = msg.run_id;
-  for (const [nodeid, status] of Object.entries(msg.test_states || {})) {
+  const states  = Object.entries(msg.test_states || {});
+  for (const [nodeid, status] of states) {
     const t = state.tests.get(nodeid);
     if (t) { t.status = status; refreshRow(nodeid); }
   }
   recomputeTotals();
   setRunningUI(true);
+  const done = states.filter(([, s]) => s !== STATUS.RUNNING).length;
+  startRunProgress(msg.totals?.total || states.length, msg.started_at, done);
 }
 
 function onSessionStart(msg) {
   state.running = true;
   state.runId   = msg.run_id;
-  // Selected tests being re-run reset to QUEUED (regardless of prior status —
-  // user explicitly chose to run them again, so the prior outcome no longer
-  // applies). Unselected tests keep their old status, so the counter history
-  // for tests not in this run is preserved.
+  // Tests in this run reset to QUEUED (regardless of prior status — the user
+  // explicitly chose to run them again, so the prior outcome no longer
+  // applies). Other tests keep their old status, so the counter history for
+  // tests not in this run is preserved. A run started from another tab has
+  // no local id list, so fall back to the current selection.
+  const ids = state.run.ids;
   for (const [nodeid, t] of state.tests) {
-    if (t.selected) {
+    if (ids.size ? ids.has(nodeid) : t.selected) {
       t.status   = STATUS.QUEUED;
       t.duration = null;
       t.longrepr = null;
+      t.crash    = null;
       refreshRow(nodeid);
       const row = rowEl(nodeid);
       const detail = row && row.nextElementSibling;
@@ -134,17 +176,19 @@ function onSessionStart(msg) {
   }
   recomputeTotals();
   setRunningUI(true);
-  // Clear log for the new run
-  $('log-output').textContent = '';
-  state.logLines = 0;
-  $('log-line-count').textContent = '';
+  startRunProgress(ids.size || msg.total, msg.started_at, 0);
+  clearLog();
+  state.log.available = true;
+  updateLogCount();
 }
 
 function onTestStart(msg) {
   const t = state.tests.get(msg.nodeid);
   if (t) { t.status = STATUS.RUNNING; refreshRow(msg.nodeid); }
   recomputeTotals();
-  applyFilter(); // running tests must always appear, even under a status filter
+  // Running tests must always appear, even under a status filter. With no
+  // status filter, visibility can't change, so skip the full-list pass.
+  if (state.statusFilter !== 'all') applyFilter();
 }
 
 function onTestEnd(msg) {
@@ -153,10 +197,14 @@ function onTestEnd(msg) {
     t.status   = msg.outcome;
     t.duration = msg.duration;
     t.longrepr = msg.longrepr || null;
+    t.crash    = msg.crash || null;
     refreshRow(msg.nodeid);
   }
+  state.run.done++;
+  if (msg.outcome === STATUS.FAILED) state.run.failed++;
+  updateRunProgress();
   recomputeTotals();
-  applyFilter(); // test moved to a terminal status — re-evaluate filter
+  if (state.statusFilter !== 'all') applyFilter(); // test moved to a terminal status
 }
 
 function onSessionEnd(_msg) {
@@ -172,18 +220,104 @@ function onSessionEnd(_msg) {
   }
   recomputeTotals();
   setRunningUI(false);
+  stopRunProgress();
+  state.run.ids = new Set();
+  if (state.sort === 'duration') applySort(); // new durations — re-rank once, not mid-run
   applyFilter();
 }
 
+// ── Run progress ──────────────────────────────────────────────────
+function formatElapsed(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const ss = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+}
+
+function startRunProgress(total, startedAtSec, done) {
+  const r = state.run;
+  r.total     = total || 0;
+  r.done      = done || 0;
+  r.failed    = 0;
+  r.startedAt = startedAtSec ? startedAtSec * 1000 : Date.now();
+  r.endedAt   = null;
+  clearInterval(r.timer);
+  r.timer = setInterval(updateRunProgress, 1000);
+  $('run-progress').hidden = false;
+  updateRunProgress();
+}
+
+function stopRunProgress() {
+  const r = state.run;
+  clearInterval(r.timer);
+  r.timer   = null;
+  r.endedAt = Date.now();
+  updateRunProgress();
+}
+
+function updateRunProgress() {
+  const r = state.run;
+  if (r.startedAt == null) return;
+  const elapsed = formatElapsed((r.endedAt || Date.now()) - r.startedAt);
+  const pct     = r.total ? Math.min(100, (r.done / r.total) * 100) : 0;
+  const fill    = $('progress-fill');
+  fill.style.width     = `${pct}%`;
+  fill.dataset.failed  = r.failed > 0;
+  let text = `${r.done}/${r.total} · ${elapsed}`;
+  if (r.endedAt) text = (r.done < r.total ? 'Stopped ' : 'Done ') + text;
+  $('progress-text').textContent = text;
+  updateTabStatus();
+}
+
+// ── Browser tab status (title + favicon) ──────────────────────────
+// Lets you follow a long run from another tab. Fixed colours: a favicon
+// can't read the page's CSS variables.
+const TAB_COLORS = { idle: '#8080a8', running: '#4878d0', passed: '#2d9a5e', failed: '#d0392b' };
+
+function updateTabStatus() {
+  const r = state.run;
+  let status = 'idle';
+  let title  = 'pytest-web';
+  if (r.startedAt != null && !r.endedAt) {
+    status = 'running';
+    title  = `(${r.done}/${r.total}) pytest-web`;
+  } else if (r.endedAt) {
+    status = r.failed ? 'failed' : 'passed';
+    title  = r.failed ? `✗ ${r.failed} failed · pytest-web` : `✓ ${r.done} done · pytest-web`;
+  }
+  if (document.title !== title) document.title = title;
+  if (state.tabStatus === status) return;
+  state.tabStatus = status;
+  const color = TAB_COLORS[status];
+  // Ring while running, solid dot when idle/finished
+  const shape = status === 'running'
+    ? `<circle cx="16" cy="16" r="11" fill="none" stroke="${color}" stroke-width="6"/>`
+    : `<circle cx="16" cy="16" r="14" fill="${color}"/>`;
+  $('favicon').href = 'data:image/svg+xml,' +
+    encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">${shape}</svg>`);
+}
+
+function resetTabStatus() {
+  state.run.startedAt = null;
+  state.run.endedAt   = null;
+  $('run-progress').hidden = true;
+  updateTabStatus();
+}
+
 // ── Test list ─────────────────────────────────────────────────────
-function buildTestList(nodeids) {
+function buildTestList(nodeids, lines = {}) {
+  if (!state.running) resetTabStatus();
   state.tests.clear();
+  state.rows.clear();
+  state.groups.clear();
   // Reset filters so the fresh list shows everything
   state.statusFilter = 'all';
   state.textFilter   = '';
   $('filter').value  = '';
   for (const el of document.querySelectorAll('.cnt[data-filter]')) {
     el.dataset.active = (el.dataset.filter === 'all') ? 'true' : 'false';
+    el.setAttribute('aria-pressed', el.dataset.active);
   }
   const container = $('test-list');
   container.innerHTML = '';
@@ -199,7 +333,10 @@ function buildTestList(nodeids) {
   }
 
   for (const nodeid of nodeids) {
-    state.tests.set(nodeid, { selected: true, status: STATUS.IDLE, duration: null, longrepr: null });
+    state.tests.set(nodeid, {
+      selected: true, status: STATUS.IDLE, duration: null, longrepr: null, crash: null,
+      line: lines[nodeid] || null,
+    });
   }
 
   const groups = new Map();
@@ -214,6 +351,7 @@ function buildTestList(nodeids) {
     frag.appendChild(buildFileGroup(file, ids));
   }
   container.appendChild(frag);
+  if (state.sort !== 'default') applySort();
 
   recomputeTotals(); // all tests are IDLE → counters all zero, total = nodeids.length
   syncSelectAllCheckbox();
@@ -225,8 +363,14 @@ function buildFileGroup(file, nodeids) {
   group.dataset.file = file;
 
   const header = mk('div', 'file-header');
+  // Keyboard-focusable toggle; clicks anywhere on the header bubble to the same handler
+  const toggle = mk('button', 'file-toggle');
+  toggle.type  = 'button';
+  toggle.setAttribute('aria-expanded', 'true');
   const arrow  = mk('span', 'group-arrow', '▾');
   const name   = mk('span', 'file-name', file);
+  toggle.append(arrow, name);
+  const stats  = mk('span', 'file-stats');
   const count  = mk('span', 'file-count', String(nodeids.length));
 
   const openBtn = mk('button', 'file-open-btn');
@@ -237,20 +381,49 @@ function buildFileGroup(file, nodeids) {
     openInEditor(file);
   });
 
-  header.append(arrow, name, count, openBtn);
-  header.addEventListener('click', () => {
-    const body  = group.querySelector('.group-body');
-    const isHidden = body.hidden;
-    body.hidden = !isHidden;
-    arrow.textContent = isHidden ? '▾' : '▸';
-  });
+  header.append(toggle, stats, count, openBtn);
+  header.addEventListener('click', () => setGroupCollapsed(group, !body.hidden));
   group.appendChild(header);
 
   const body = mk('div', 'group-body');
   for (const nodeid of nodeids) body.appendChild(buildTestRow(nodeid));
   group.appendChild(body);
 
+  state.groups.set(file, { el: group, body, stats, ids: nodeids });
   return group;
+}
+
+function setGroupCollapsed(group, collapsed) {
+  group.querySelector('.group-body').hidden = collapsed;
+  group.querySelector('.group-arrow').textContent = collapsed ? '▸' : '▾';
+  group.querySelector('.file-toggle').setAttribute('aria-expanded', String(!collapsed));
+}
+
+function setAllGroupsCollapsed(collapsed) {
+  for (const g of state.groups.values()) setGroupCollapsed(g.el, collapsed);
+}
+
+function fileOf(nodeid) {
+  return nodeid.split('::')[0];
+}
+
+function updateFileStats(file) {
+  const g = state.groups.get(file);
+  if (!g) return;
+  const n = { passed: 0, failed: 0, skipped: 0 };
+  for (const id of g.ids) {
+    const s = state.tests.get(id)?.status;
+    if (s in n) n[s]++;
+  }
+  g.stats.textContent = '';
+  for (const [status, sym] of [['passed', '✓'], ['failed', '✗'], ['skipped', '–']]) {
+    if (n[status]) {
+      const badge = mk('span', `fs fs-${status}`, `${sym} ${n[status]}`);
+      badge.title = `${n[status]} ${status}`;
+      g.stats.appendChild(badge);
+    }
+  }
+  g.el.dataset.failed = n.failed > 0;
 }
 
 function buildTestRow(nodeid) {
@@ -283,12 +456,23 @@ function buildTestRow(nodeid) {
   expandBtn.title  = 'Show error detail';
   expandBtn.addEventListener('click', e => { e.stopPropagation(); toggleLongrepr(nodeid, row); });
 
-  row.append(chk, dot, nameEl, dur, expandBtn);
+  // Jump to the test definition (line comes from collection)
+  const line    = state.tests.get(nodeid)?.line;
+  const openBtn = mk('button', 'file-open-btn row-open-btn');
+  openBtn.type  = 'button';
+  openBtn.title = `Open in ${EDITORS[state.editor]?.name || 'editor'}`;
+  openBtn.addEventListener('click', e => {
+    e.stopPropagation();
+    openInEditor(fileOf(nodeid), line);
+  });
+
+  row.append(chk, dot, nameEl, dur, expandBtn, openBtn);
+  state.rows.set(nodeid, row);
   return row;
 }
 
 function rowEl(nodeid) {
-  return document.querySelector(`.test-row[data-nodeid="${CSS.escape(nodeid)}"]`);
+  return state.rows.get(nodeid) || null;
 }
 
 function refreshRow(nodeid) {
@@ -304,6 +488,29 @@ function refreshRow(nodeid) {
 
   const expandBtn = row.querySelector('.expand-btn');
   expandBtn.hidden = !(t.longrepr && t.status === STATUS.FAILED);
+
+  markFileStatsDirty(fileOf(nodeid));
+}
+
+// File badges are recounted at most once per frame, not once per test event
+const dirtyFiles = new Set();
+let fileStatsRaf = null;
+
+function markFileStatsDirty(file) {
+  dirtyFiles.add(file);
+  if (fileStatsRaf != null) return;
+  fileStatsRaf = requestAnimationFrame(() => {
+    fileStatsRaf = null;
+    for (const f of dirtyFiles) updateFileStats(f);
+    dirtyFiles.clear();
+  });
+}
+
+function displayPath(absPath) {
+  // Show paths inside the project relative to it, like pytest does
+  const cwd  = state.cwd.replace(/\\/g, '/').replace(/\/$/, '');
+  const path = absPath.replace(/\\/g, '/');
+  return cwd && path.startsWith(cwd + '/') ? path.slice(cwd.length + 1) : path;
 }
 
 function toggleLongrepr(nodeid, row) {
@@ -318,10 +525,42 @@ function toggleLongrepr(nodeid, row) {
   if (!t || !t.longrepr) return;
 
   const detail = mk('div', 'longrepr-detail');
-  const pre    = mk('pre',  'longrepr-text', t.longrepr);
+  if (t.crash && t.crash.path) {
+    const { path, line } = t.crash;
+    const jump = mk('button', 'crash-link', `↗ ${displayPath(path)}:${line}`);
+    jump.type  = 'button';
+    jump.title = `Open failing line in ${EDITORS[state.editor]?.name || 'editor'}`;
+    jump.addEventListener('click', () => openInEditor(path, line));
+    detail.appendChild(jump);
+  }
+  const pre = mk('pre', 'longrepr-text', stripAnsi(t.longrepr));
   detail.appendChild(pre);
   row.insertAdjacentElement('afterend', detail);
   row.querySelector('.expand-btn').textContent = '▴';
+}
+
+// ── Sort ──────────────────────────────────────────────────────────
+function applySort() {
+  // 'duration': slowest files first, slowest tests first within each file.
+  // 'default': collection order. Open error details travel with their row.
+  const byDuration = state.sort === 'duration';
+  const dur = id => state.tests.get(id)?.duration ?? -1;
+  const fileDur = g => g.ids.reduce((sum, id) => sum + Math.max(0, dur(id)), 0);
+
+  const groups = [...state.groups.values()];
+  for (const g of groups) {
+    const ids = byDuration ? [...g.ids].sort((a, b) => dur(b) - dur(a)) : g.ids;
+    for (const id of ids) {
+      const row  = rowEl(id);
+      const next = row.nextElementSibling;
+      const detail = next && next.classList.contains('longrepr-detail') ? next : null;
+      g.body.appendChild(row);
+      if (detail) g.body.appendChild(detail);
+    }
+  }
+  if (byDuration) groups.sort((a, b) => fileDur(b) - fileDur(a));
+  const container = $('test-list');
+  for (const g of groups) container.appendChild(g.el);
 }
 
 // ── Summary counters ──────────────────────────────────────────────
@@ -347,6 +586,20 @@ function updateSummary() {
   $('cnt-failed').textContent  = `${failed  || 0} failed`;
   $('cnt-skipped').textContent = `${skipped || 0} skipped`;
   $('cnt-failed').dataset.nonzero = (failed || 0) > 0;
+  updateRerunFailedButton();
+}
+
+function failedNodeids() {
+  return [...state.tests.entries()]
+    .filter(([, t]) => t.status === STATUS.FAILED)
+    .map(([id]) => id);
+}
+
+function updateRerunFailedButton() {
+  const n   = state.totals.failed || 0;
+  const btn = $('btn-rerun-failed');
+  btn.disabled    = state.running || n === 0;
+  btn.textContent = n ? `↻  Re-run failed (${n})` : '↻  Re-run failed';
 }
 
 // ── Select-all checkbox ───────────────────────────────────────────
@@ -444,6 +697,7 @@ function setStatusFilter(next) {
   state.statusFilter = (state.statusFilter === next) ? 'all' : next;
   for (const el of document.querySelectorAll('.cnt')) {
     el.dataset.active = (el.dataset.filter === state.statusFilter) ? 'true' : 'false';
+    el.setAttribute('aria-pressed', el.dataset.active);
   }
   applyFilter();
 }
@@ -460,6 +714,7 @@ function stripQuotes(s) {
 function renderEnvVars() {
   const list = $('env-list');
   list.innerHTML = '';
+  updateOptionsHint();
 
   if (state.envVars.length === 0) return;
 
@@ -534,21 +789,125 @@ function renderEnvVars() {
 }
 
 // ── Log panel ─────────────────────────────────────────────────────
-function appendLog(stream, line) {
-  state.logLines++;
-  if (!state.logOpen && stream === 'stderr') openLog();
+// Lines arrive in batches from the server and are rendered at most once per
+// animation frame. Only the newest LOG_MAX_DOM_LINES stay in the DOM — the
+// full output is always available via Download.
+function onLogBatch(msg) {
+  if (!state.log.enabled) return;
+  const log = state.log;
+  log.received += msg.lines.length + (msg.dropped || 0);
+  if (msg.dropped) {
+    log.pending.push(['meta', `… ${msg.dropped} lines skipped (too fast to display) — download the full log`]);
+  }
+  for (const entry of msg.lines) log.pending.push(entry);
+  // rAF doesn't fire in background tabs — don't let the backlog grow unbounded
+  if (log.pending.length > LOG_MAX_DOM_LINES) {
+    log.pending.splice(0, log.pending.length - LOG_MAX_DOM_LINES);
+  }
+  if (!state.logOpen && msg.lines.some(([stream]) => stream === 'stderr')) openLog();
+  if (log.rafId == null) log.rafId = requestAnimationFrame(flushLog);
+}
 
-  const pre  = $('log-output');
-  const span = mk('span', `log-line log-${stream}`, line + '\n');
-  pre.appendChild(span);
-  pre.scrollTop = pre.scrollHeight;
-  $('log-line-count').textContent = `(${state.logLines})`;
+function flushLog() {
+  const log = state.log;
+  log.rafId = null;
+  const pre   = $('log-output');
+  const batch = log.pending;
+  log.pending = [];
+  if (!batch.length) return;
+
+  // Follow new output only if the user hasn't scrolled up to read something
+  const atBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24;
+
+  const frag = document.createDocumentFragment();
+  for (const [stream, line] of batch) {
+    frag.appendChild(mk('span', `log-line log-${stream}`, stripAnsi(line) + '\n'));
+  }
+  pre.appendChild(frag);
+  for (let excess = pre.childElementCount - LOG_MAX_DOM_LINES; excess > 0; excess--) {
+    pre.firstChild.remove();
+  }
+
+  if (atBottom) pre.scrollTop = pre.scrollHeight;
+  updateLogCount();
+}
+
+function clearLog() {
+  const log = state.log;
+  if (log.rafId != null) cancelAnimationFrame(log.rafId);
+  log.rafId    = null;
+  log.pending  = [];
+  log.received = 0;
+  $('log-output').textContent = '';
+  updateLogCount();
+}
+
+function updateLogCount() {
+  const shown = $('log-output').childElementCount;
+  let text = '';
+  if (!state.log.enabled) {
+    text = '— live output off';
+  } else if (state.log.received) {
+    text = `(${state.log.received.toLocaleString()} lines`;
+    if (state.log.received > shown) text += `, showing last ${shown.toLocaleString()}`;
+    text += ')';
+  }
+  $('log-line-count').textContent = text;
+  $('btn-log-download').hidden = !state.log.available;
+}
+
+function setLiveLogs(enabled) {
+  state.log.enabled = enabled;
+  if (!enabled) clearLog();
+  sendLogSubscription();
+  savePrefs();
+  updateLogCount();
+}
+
+function sendLogSubscription() {
+  // Muted clients get no log lines from the server at all — not just hidden ones
+  if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+    state.ws.send(JSON.stringify({ type: 'subscribe', logs: state.log.enabled }));
+  }
 }
 
 function openLog() {
-  state.logOpen            = true;
-  $('log-output').hidden   = false;
-  $('log-arrow').textContent = '▾';
+  setLogOpen(true);
+}
+
+function setLogOpen(open) {
+  state.logOpen              = open;
+  $('log-output').hidden     = !open;
+  $('log-resize').hidden     = !open;
+  $('log-arrow').textContent = open ? '▾' : '▸';
+  $('log-toggle').setAttribute('aria-expanded', String(open));
+}
+
+function initLogResize() {
+  // Drag the strip above the log header; the test list takes the remaining space
+  const handle = $('log-resize');
+  const out    = $('log-output');
+  try {
+    const saved = +localStorage.getItem('pw.logHeight');
+    if (saved) out.style.height = `${saved}px`;
+  } catch (_) {}
+
+  handle.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    handle.setPointerCapture(e.pointerId);
+    const startY = e.clientY;
+    const startH = out.getBoundingClientRect().height;
+    const maxH   = window.innerHeight * 0.7;
+    const move = ev => {
+      out.style.height = `${Math.min(maxH, Math.max(60, startH + startY - ev.clientY))}px`;
+    };
+    const up = () => {
+      handle.removeEventListener('pointermove', move);
+      try { localStorage.setItem('pw.logHeight', String(Math.round(out.getBoundingClientRect().height))); } catch (_) {}
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up, { once: true });
+  });
 }
 
 // ── Error banner ──────────────────────────────────────────────────
@@ -557,10 +916,18 @@ function showError(msg) {
   if (!banner) {
     banner    = mk('div', 'error-banner');
     banner.id = 'error-banner';
+    banner.setAttribute('role', 'alert');
+    const text  = mk('span', 'error-text');
+    const close = mk('button', 'error-close', '✕');
+    close.type  = 'button';
+    close.title = 'Dismiss';
+    close.setAttribute('aria-label', 'Dismiss error');
+    close.addEventListener('click', hideError);
+    banner.append(text, close);
     $('test-list').before(banner);
   }
-  banner.textContent = msg;
-  banner.hidden      = false;
+  banner.querySelector('.error-text').textContent = msg;
+  banner.hidden = false;
 }
 
 function hideError() {
@@ -588,7 +955,7 @@ async function fetchTests() {
       showError('Collection failed:\n\n' + data.error);
       buildTestList([]);
     } else {
-      buildTestList(data.nodeids || []);
+      buildTestList(data.nodeids || [], data.lines || {});
     }
     savePrefs();
   } catch (e) {
@@ -609,6 +976,16 @@ async function runSelected() {
     .map(([id]) => id);
 
   if (selected.length === 0) { showError('No tests selected.'); return; }
+  await startRun(selected);
+}
+
+async function rerunFailed() {
+  // Runs every failed test, regardless of checkboxes or the active filter
+  const ids = failedNodeids();
+  if (ids.length) await startRun(ids);
+}
+
+async function startRun(nodeids) {
   hideError();
 
   const envObj = {};
@@ -617,19 +994,25 @@ async function runSelected() {
     if (key) envObj[key] = stripQuotes((v || '').trim());
   }
 
+  // Set before the request so session_start (which may race the response) knows the run's tests
+  state.run.ids = new Set(nodeids);
   try {
     const res = await fetch('/run', {
       method:  'POST',
       headers: { 'Content-Type': 'application/json' },
       body:    JSON.stringify({
-        nodeids: selected,
+        nodeids,
         workers: +$('workers').value,
         args:    $('args').value.trim(),
         env:     envObj,
       }),
     });
 
-    if (res.status === 409) { showError('A run is already in progress.'); return; }
+    if (res.status === 409) {
+      state.run.ids = new Set();
+      showError('A run is already in progress.');
+      return;
+    }
     const data = await res.json();
     if (data.command) $('command-text').textContent = data.command;
     // Flip UI immediately — cancel must work even if the WS webhook is delayed or dropped
@@ -637,6 +1020,7 @@ async function runSelected() {
     setRunningUI(true);
     savePrefs();
   } catch (e) {
+    state.run.ids = new Set();
     showError('Failed to start run: ' + e.message);
   }
 }
@@ -652,6 +1036,7 @@ function setRunningUI(running) {
   $('btn-cancel').disabled    = !running;
   $('btn-fetch').disabled     = running;
   $('btn-run').textContent    = running ? '⏳  Running…' : '▶  Run Selected';
+  updateRerunFailedButton();
 }
 
 // ── Param builder ─────────────────────────────────────────────────
@@ -747,6 +1132,7 @@ function updateAllureUI() {
   const stopBtn = $('btn-allure-stop');
   const urlEl  = $('allure-url');
 
+  $('allure-bar').hidden = !state.allure.available;
   if (!state.allure.available) {
     btn.disabled  = true;
     btn.title     = 'allure command not found on PATH';
@@ -812,7 +1198,16 @@ async function stopAllureReport() {
 function initListeners() {
   $('btn-fetch').addEventListener('click', fetchTests);
   $('btn-run').addEventListener('click', runSelected);
+  $('btn-rerun-failed').addEventListener('click', rerunFailed);
   $('btn-cancel').addEventListener('click', cancelRun);
+
+  $('btn-collapse-all').addEventListener('click', () => setAllGroupsCollapsed(true));
+  $('btn-expand-all').addEventListener('click', () => setAllGroupsCollapsed(false));
+  $('sort-select').addEventListener('change', e => {
+    state.sort = e.target.value;
+    applySort();
+    savePrefs();
+  });
 
   $('args').addEventListener('keydown', e => { if (e.key === 'Enter') fetchTests(); });
   $('args').addEventListener('input', updateCommandPreview);
@@ -849,6 +1244,10 @@ function initListeners() {
     renderEnvVars();
   });
 
+  $('options-panel').addEventListener('toggle', e => {
+    try { localStorage.setItem('pw.optionsOpen', String(e.target.open)); } catch (_) {}
+  });
+
   $('param-select').addEventListener('change', syncParamValueInput);
   $('param-value').addEventListener('keydown', e => { if (e.key === 'Enter') addParam(); });
   $('btn-add-param').addEventListener('click', addParam);
@@ -861,11 +1260,11 @@ function initListeners() {
     });
   });
 
-  $('log-toggle').addEventListener('click', () => {
-    state.logOpen              = !state.logOpen;
-    $('log-output').hidden     = !state.logOpen;
-    $('log-arrow').textContent = state.logOpen ? '▾' : '▸';
-  });
+  $('log-header').addEventListener('click', () => setLogOpen(!state.logOpen));
+  // Controls sit inside the clickable header — don't let them toggle the panel
+  $('log-controls').addEventListener('click', e => e.stopPropagation());
+  $('log-live').addEventListener('change', e => setLiveLogs(e.target.checked));
+  $('btn-log-clear').addEventListener('click', clearLog);
 
   $('btn-allure-open').addEventListener('click', openAllureReport);
   $('btn-allure-stop').addEventListener('click', stopAllureReport);
@@ -957,9 +1356,12 @@ function openInEditor(file, line) {
     showError('Cannot open file: project path is unknown. Fetch tests first.');
     return;
   }
-  const cwd  = state.cwd.replace(/\\/g, '/').replace(/\/$/, '');
-  const rel  = String(file).replace(/\\/g, '/').replace(/^\//, '');
-  const url  = buildEditorURL(`${cwd}/${rel}`, line);
+  const path = String(file).replace(/\\/g, '/');
+  // Failure locations arrive absolute (they may be outside the project)
+  const abs  = /^(\/|[A-Za-z]:\/)/.test(path)
+    ? path
+    : `${state.cwd.replace(/\\/g, '/').replace(/\/$/, '')}/${path}`;
+  const url  = buildEditorURL(abs, line);
   // Anchor click is the most reliable trigger for custom URL schemes
   const a = document.createElement('a');
   a.href = url;
@@ -972,17 +1374,21 @@ function openInEditor(file, line) {
 // ── Theme ─────────────────────────────────────────────────────────
 const THEMES = ['light', 'dark', 'purple', 'pink', 'forest'];
 
-function applyTheme(name) {
+function applyTheme(name, persist = true) {
   if (!THEMES.includes(name)) name = 'light';
   document.documentElement.dataset.theme = name;
   const sel = document.getElementById('theme-select');
   if (sel) sel.value = name;
-  try { localStorage.setItem('pw.theme', name); } catch (_) {}
+  if (persist) try { localStorage.setItem('pw.theme', name); } catch (_) {}
 }
 
 function loadTheme() {
-  const saved = localStorage.getItem('pw.theme') || 'light';
-  applyTheme(saved);
+  // Until the user picks a theme, follow the OS light/dark setting
+  let saved = null;
+  try { saved = localStorage.getItem('pw.theme'); } catch (_) {}
+  if (saved) return applyTheme(saved);
+  const dark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+  applyTheme(dark ? 'dark' : 'light', false);
 }
 
 function initThemeSwitcher() {
@@ -997,7 +1403,9 @@ document.addEventListener('DOMContentLoaded', () => {
   initEditorPicker();
   loadEditor();
   initListeners();
+  initLogResize();
   loadPrefs();
+  updateTabStatus();
   initWS();
   loadProjectOptions();
   loadAllureStatus();
